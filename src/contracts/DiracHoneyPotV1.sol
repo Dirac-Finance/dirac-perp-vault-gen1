@@ -8,6 +8,7 @@ import {IDolomiteMargin, IDepositWithdrawalRouter, AccountBalanceLib, IBorrowPos
 import {Data} from "../data/Data.sol";
 import {IKXRouter} from "../interfaces/IKXRouter.sol";
 import {Events} from "../events/Events.sol";
+import {TransferHelper} from "@uniswap/v3-periphery/contracts/libraries/TransferHelper.sol";
 
 contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
 
@@ -57,7 +58,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
     event ContractWithdrawn(uint256 amount);
     event OperatorsSet(address[] operators, bool[] trusted);
     event BorrowPositionOpened(uint256 collateralAmount, uint256 borrowAmount);
-    
     // Errors
     error Unauthorized();
     error ZeroAmount();
@@ -114,6 +114,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
     override
     whenTradeClosed
     whenNotPaused
+    nonReentrant
     returns (uint256 shares)
     {
         if (_assets == 0) {
@@ -146,6 +147,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
     override
     whenTradeClosed
     whenNotPaused
+    nonReentrant
     returns (uint256 assets)
     {
         assets = convertToAssets(_shares);
@@ -177,6 +179,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
     override
     whenTradeClosed
     whenNotPaused
+    nonReentrant
     returns (uint256 shares)
     {
         if (_assets == 0) {
@@ -250,7 +253,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
      * @param feeDatas The fee data including fee quote, surplus fee, referral code, and referral fee.
      * @param _spender The address to approve the input token for (typically the KXRouter).
      */
-    function swapKodiak(address tokenIn, bool wrapIn, uint256 amountIn, address tokenOut, bool unwrapOut, uint256 minAmountOut, IKXRouter.SwapData calldata swapDatas, IKXRouter.FeeData calldata feeDatas, address _spender) external  nonReentrant onlyRole(OPERATOR_ROLE) onlyTradeCycle(TradeCycleStatus.OPEN)  {
+    function swapKodiak(address tokenIn, bool wrapIn, uint256 amountIn, address tokenOut, bool unwrapOut, uint256 minAmountOut, IKXRouter.SwapData calldata swapDatas, IKXRouter.FeeData calldata feeDatas, address _spender) external  nonReentrant onlyRole(OPERATOR_ROLE)  {
 
         IKXRouter.InputAmount memory input = IKXRouter.InputAmount({
             token : tokenIn,
@@ -288,9 +291,9 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
      * @param data The data for the delegate signer
      * @dev Only allowed when the trade cycle status is INIT and the caller is whitelisted.
      */
-    function delegateSigner(VaultTypes.VaultDelegate calldata data) public  onlyRole(OPERATOR_ROLE)  whenNotPaused {
-        IVault(ivault).delegateSigner(data);
-        emit DelegateSignerSet( data.brokerHash,  data.delegateSigner);
+    function delegateSigner( VaultTypes.VaultDelegate calldata data) external     nonReentrant onlyRole(OPERATOR_ROLE)  whenNotPaused {
+        IVault(address(ivault)).delegateSigner(data);
+        emit Events.DelegateSignerSet( data.brokerHash,  data.delegateSigner);
 
     }
 
@@ -299,24 +302,13 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
      * @param data The data for the deposit
      * @param fee The fee for the deposit
      */
-    function depositToOrderly(VaultTypes.VaultDepositFE calldata data, uint256  fee) public  onlyRole(OPERATOR_ROLE)  whenNotPaused {
+    function depositToOrderly(VaultTypes.VaultDepositFE calldata data, uint256  fee) external nonReentrant  onlyRole(OPERATOR_ROLE)  whenNotPaused {
         IERC20(assetDeposit).approve(ivault, data.tokenAmount);
         IVault(ivault).deposit{value: fee }(data);
-
-        Data.TradeCycle storage tradeCycle = tradeCycles[currentTradeCycleId];
-        Data.PositionData memory position = Data.PositionData({
-            status: Data.PositionStatus.OPEN,
-            positionId: uint24(tradeCycle.positions.length + 1),
-            depositAt: block.timestamp,
-            amountDeposited: data.tokenAmount
-        });
-        tradeCycle.positions.push(position);
-
-        emit Events.Deposit( currentTradeCycleId, data.tokenAmount);
     }
 
     ////////////////////////////////////////////////////////////////////////////
-    //////////////////////// DOLOMITE FUNCTIONS ////////////////////////////////    
+    //////////////////////// DOLOMITE FUNCTIONS ////////////////////////////////
     ////////////////////////////////////////////////////////////////////////////
 
     /**
@@ -338,7 +330,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
      * @notice Supply iBGT to Dolomite as collateral
      * @param _amount Amount of iBGT to supply
      */
-    function supplyCollateralToDolomite(uint256 _amount) external onlyOwner {
+    function supplyCollateralToDolomite(uint256 _amount) external nonReentrant  onlyRole(OPERATOR_ROLE)  whenNotPaused {
         if (_amount == 0) revert ZeroAmount();
         
         uint256 contractBalance = collateralAsset.balanceOf(address(this));
@@ -363,9 +355,9 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
 
     /**
      * @notice Borrow USDC against iBGT collateral
-     * @param borrowAmount Amount of ETH to borrow (in wei, 18 decimals)
+     * @param _borrowAmount Amount of ETH to borrow (in wei, 18 decimals)
      */
-    function borrowAssetFromDolomite(uint256 _borrowAmount) external onlyOwner {
+    function borrowAssetFromDolomite(uint256 _borrowAmount) external nonReentrant  onlyRole(OPERATOR_ROLE)  whenNotPaused {
         if (_borrowAmount == 0) revert ZeroAmount();
         
         // Open borrow position and transfer collateral from vault account to borrow account
@@ -406,7 +398,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
      * @param _amount Amount to repay (0 = repay with 10% buffer for interest)
      * @dev After this, collateral will be back in account 0 (still in Dolomite)
      */
-    function repayDebtToDolomite(uint256 _amount) external onlyOwner {
+    function repayDebtToDolomite(uint256 _amount) external nonReentrant  onlyRole(OPERATOR_ROLE)  whenNotPaused {
         uint256 repayAmount = _amount;
 
         if (repayAmount == 0) {
@@ -458,7 +450,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable{
      * @param _amount Amount of iBGT to withdraw (0 = withdraw all)
      * @dev Requires all debt to be repaid first
      */
-    function withdrawCollateralFromDolomite(uint256 _amount) external onlyOwner {
+    function withdrawCollateralFromDolomite(uint256 _amount) external nonReentrant  onlyRole(OPERATOR_ROLE)  whenNotPaused {
         if (totalAssetBorrowed > 0) revert DebtExists();
         
         uint256 withdrawAmount = _amount;
