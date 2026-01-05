@@ -604,6 +604,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
 
         emit Events.CollateralWithdrawn(withdrawAmount);
     }
+
     /**
      * @notice Internal function to withdraw iBGT from  after repaying
      * @param _amount Amount of iBGT to withdraw (0 = withdraw all)
