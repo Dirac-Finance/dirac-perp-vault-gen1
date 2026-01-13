@@ -23,6 +23,7 @@ import {
     TransferHelper
 } from "@uniswap/v3-periphery/contracts/libraries/TransferHelper.sol";
 
+ /// @custom:oz-upgrades-from  DiracHoneyPotV1
 contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {

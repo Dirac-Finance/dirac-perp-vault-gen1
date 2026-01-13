@@ -20,6 +20,7 @@ contract DeployDirac is Script{
     address internal _collateralAsset = 0xac03CABA51e17c86c921E1f6CBFBdC91F8BB2E6b;
     address internal _borrowAsset = 0x549943e04f40284185054145c6E4e9568C1D3241;
     address internal isolate = 0x37CC1a9E5a7d37e8EC15e0031F37DbA2Ca7928f8;
+    address internal isonlate2 = 0x3b971ce21fBf2Ce97f9B5a158e7de688f7E344d8;
 
     constructor(){
 
@@ -48,7 +49,7 @@ contract DeployDirac is Script{
         */
         //setOperators(vault);
         //supplyCollateralToDolomite(vault,1 ether);
-        borrowAssetFromDolomite(vault, 245000);
+        //borrowAssetFromDolomite(vault, 245000);
         //repayDebtToDolomite(vault, 11116657);
         //withdrawCollateralFromDolomite(vault, 34 ether);
         //claimRewardsFromDolomite(vault, proxy)
@@ -109,7 +110,7 @@ contract DeployDirac is Script{
         //requestToEndTradeCycle(vault);
         //endTradeCycle(vault);
 
-        //claimRewardsFromDolomite(vault, isolate);
+        claimRewardsFromDolomite(vault, isonlate2);
         //repayDebtToDolomite(vault, 13206432);
         //getDebtAccountBalanceFromDolomite(vault);
         //withdrawCollateralFromDolomite(vault,36 ether);
