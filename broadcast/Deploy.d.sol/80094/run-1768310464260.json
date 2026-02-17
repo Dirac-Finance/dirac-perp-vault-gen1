@@ -1,0 +1,49 @@
+{
+  "transactions": [
+    {
+      "hash": "0x2dbfa706db55e55a8fb4185797dbe3a9d1a14f63ef6fd87fd9a22248696619da",
+      "transactionType": "CALL",
+      "contractName": null,
+      "contractAddress": "0x153c9c329c2a2aec9935c97a7aefe6763ea5af79",
+      "function": "setDolomiteIsolationProxy(address)",
+      "arguments": [
+        "0x37CC1a9E5a7d37e8EC15e0031F37DbA2Ca7928f8"
+      ],
+      "transaction": {
+        "from": "0xa4bace916eab0435b024514c565a3a41f937550b",
+        "to": "0x153c9c329c2a2aec9935c97a7aefe6763ea5af79",
+        "gas": "0xaddd",
+        "value": "0x0",
+        "input": "0x03c1154500000000000000000000000037cc1a9e5a7d37e8ec15e0031f37dba2ca7928f8",
+        "nonce": "0x6af",
+        "chainId": "0x138de"
+      },
+      "additionalContracts": [],
+      "isFixedGasLimit": false
+    }
+  ],
+  "receipts": [
+    {
+      "status": "0x1",
+      "cumulativeGasUsed": "0x8c1ed7",
+      "logs": [],
+      "logsBloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "type": "0x2",
+      "transactionHash": "0x2dbfa706db55e55a8fb4185797dbe3a9d1a14f63ef6fd87fd9a22248696619da",
+      "transactionIndex": "0xa",
+      "blockHash": "0xfecdcdad227e79104319fd01831858ba48a313d2f97397b22e765144b987ba44",
+      "blockNumber": "0xeec482",
+      "gasUsed": "0x76e2",
+      "effectiveGasPrice": "0x2a80",
+      "from": "0xa4bace916eab0435b024514c565a3a41f937550b",
+      "to": "0x153c9c329c2a2aec9935c97a7aefe6763ea5af79",
+      "contractAddress": null
+    }
+  ],
+  "libraries": [],
+  "pending": [],
+  "returns": {},
+  "timestamp": 1768310464260,
+  "chain": 80094,
+  "commit": "d455281"
+}
