@@ -209,10 +209,23 @@ interface IDiracHoneyPotV1 is IERC4626 {
     /**
      * @notice Repay USDC debt and close borrow position
      * @dev Only callable by OPERATOR_ROLE during OPEN trade cycle
-     * @param _amount Amount to repay (0 = auto-calculate with 10% buffer)
-     * @param _add Address of Dolomite IsolationModeUpgradeableProxy
+     * @param _amount Amount to repay (0 = auto-calculate with configurable buffer)
      */
-    function repayDebtToDolomite(uint256 _amount, address _add) external;
+    function repayDebtToDolomite(uint256 _amount) external;
+
+    /**
+     * @notice Repay debt by zapping collateral to debt asset
+     * @param zapAmountiBGT Amount of iBGT to zap (0 = zap all collateral)
+     * @param minUSDCOut Minimum USDC to receive from zap
+     * @param tradeData Encoded trade data for the zap
+     * @param traderAddress Address of the trader contract
+     */
+    function repayDebtWithCollateral(
+        uint256 zapAmountiBGT,
+        uint256 minUSDCOut,
+        bytes calldata tradeData,
+        address traderAddress
+    ) external;
 
     /**
      * @notice Withdraw iBGT from Dolomite
@@ -224,9 +237,20 @@ interface IDiracHoneyPotV1 is IERC4626 {
 
     /**
      * @notice Claims rewards from the underlying staking protocol
-     * @param _add Address of Dolomite IsolationModeUpgradeableProxy
      */
-    function claimRewardsFromDolomite(address _add) external;
+    function claimRewardsFromDolomite() external;
+
+    /**
+     * @notice Sets the interest buffer in basis points
+     * @param _bps Buffer in basis points (max 5000 = 50%)
+     */
+    function setInterestBufferBps(uint256 _bps) external;
+
+    /**
+     * @notice Sets the total assets tracked in Orderly
+     * @param _amount USDC amount in Orderly
+     */
+    function setTotalAssetsInOrderly(uint256 _amount) external;
 
     // ============================================
     // Trade Cycle Control Functions
@@ -335,6 +359,16 @@ interface IDiracHoneyPotV1 is IERC4626 {
      * @notice Total USDC borrowed from Dolomite
      */
     function totalAssetBorrowed() external view returns (uint256);
+
+    /**
+     * @notice Interest buffer in basis points
+     */
+    function interestBufferBps() external view returns (uint256);
+
+    /**
+     * @notice USDC balance tracked in Orderly
+     */
+    function totalAssetsInOrderly() external view returns (uint256);
 
     /**
      * @notice User deposit amounts

@@ -80,6 +80,12 @@ interface IDolomiteMargin {
     function getMarketTokenAddress(
         uint256 marketId
     ) external view returns (address);
+
+    struct MonetaryPrice {
+        uint256 value; // USD price in 36 - tokenDecimals precision
+    }
+
+    function getMarketPrice(uint256 marketId) external view returns (MonetaryPrice memory);
 }
 
 interface IDepositWithdrawalRouter {

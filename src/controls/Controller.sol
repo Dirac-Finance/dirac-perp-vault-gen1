@@ -52,6 +52,12 @@ contract Controller is
     /// @notice Dolomite Isolation vault proxy address
     address public dolomiteIsolationProxy;
 
+    /// @notice Interest buffer in basis points (default 500 = 5%)
+    uint256 public interestBufferBps;
+
+    /// @notice USDC balance tracked in Orderly (updated by operator)
+    uint256 public totalAssetsInOrderly;
+
     // ============ Dolomite Constants ============
     /// @notice Main vault account
     uint256 public constant MAIN_ACCOUNT = 0;
@@ -119,6 +125,7 @@ contract Controller is
         totalTVL = 0;
         ivault = _ivault;
         assetDeposit = _assetDeposit;
+        interestBufferBps = 500; // 5% default
     }
 
     function emergencyPause() external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -131,6 +138,17 @@ contract Controller is
      */
     function emergencyUnpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
         _unpause();
+    }
+
+    function setInterestBufferBps(uint256 _bps) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (_bps > 5000) revert Events.InvalidBufferBps(); // max 50%
+        interestBufferBps = _bps;
+        emit Events.InterestBufferUpdated(_bps);
+    }
+
+    function setTotalAssetsInOrderly(uint256 _amount) external onlyRole(OPERATOR_ROLE) {
+        totalAssetsInOrderly = _amount;
+        emit Events.OrderlyAssetsUpdated(_amount);
     }
 
     /**

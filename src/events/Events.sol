@@ -29,6 +29,8 @@ library Events {
     event OperatorsSet(address[] operators, bool[] trusted);
     event BorrowPositionOpened(uint256 collateralAmount, uint256 borrowAmount);
     event DebtRepaidWithCollateralAsset(uint256 remainingCollateral);
+    event InterestBufferUpdated(uint256 newBps);
+    event OrderlyAssetsUpdated(uint256 amount);
 
     // Errors
     error InsufficientFunds();
@@ -43,4 +45,6 @@ library Events {
     error TransferFailed();
     error DebtExists();
     error NoCollateralToZap();
+    error InvalidBufferBps();
+    error SlippageTooHigh();
 }

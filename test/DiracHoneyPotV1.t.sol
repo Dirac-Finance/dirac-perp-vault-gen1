@@ -763,7 +763,8 @@ contract DiracHoneyPotV1Test is Test {
             false,
             900 ether,
             swapData,
-            feeData
+            feeData,
+            address(vault.KXRouter())
         );
     }
 

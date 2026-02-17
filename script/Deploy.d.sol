@@ -8,7 +8,6 @@ import {TransferHelper} from "@uniswap/v3-periphery/contracts/libraries/Transfer
 import   "forge-std/Console.sol";
 import {IVault, VaultTypes} from "../src/interfaces/IOrderly.sol";
 import {IKXRouter} from "../src/interfaces/IKXRouter.sol";
-import {DiracHoneypotUp} from "../src/contracts/DiracHoneypotUp.sol";
 import { Upgrades } from "openzeppelin-foundry-upgrades/Upgrades.sol";
 import {DiracHoneyPotV1} from "../src/contracts/DiracHoneyPotV1.sol";
 
@@ -110,7 +109,7 @@ contract DeployDirac is Script{
         //requestToEndTradeCycle(vault);
         //endTradeCycle(vault);
 
-        claimRewardsFromDolomite(vault, isonlate2);
+        claimRewardsFromDolomite(vault);
         //repayDebtToDolomite(vault, 13206432);
         //getDebtAccountBalanceFromDolomite(vault);
         //withdrawCollateralFromDolomite(vault,36 ether);
@@ -126,7 +125,7 @@ contract DeployDirac is Script{
             "DiracHoneyPotV1.sol",
             msg.sender,
             abi.encodeCall(
-                DiracHoneypotUp.initialize,
+                DiracHoneyPotV1.initialize,
                 (
                  _ivault,
                         _collateralAsset,
@@ -152,7 +151,7 @@ contract DeployDirac is Script{
 
         Upgrades.upgradeProxy(
             proxyAddress,
-            "DiracHoneypotUp.sol",
+            "DiracHoneyPotV1.sol",
             ""
         );
         vm.stopBroadcast();
@@ -288,10 +287,10 @@ contract DeployDirac is Script{
         vm.stopBroadcast();
     }
 
-   function claimRewardsFromDolomite(address vault,address _add) public {
+   function claimRewardsFromDolomite(address vault) public {
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         vm.startBroadcast(deployerPrivateKey);
-        getVault(vault).claimRewardsFromDolomite(_add);
+        getVault(vault).claimRewardsFromDolomite();
         vm.stopBroadcast();
     }
 

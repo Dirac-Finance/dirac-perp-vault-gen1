@@ -65,7 +65,8 @@ contract InteractVault is Script {
             unwrapOut,
             minAmountOut,
             swapDatas,
-            feeDatas
+            feeDatas,
+            _spender
         );
         vm.stopBroadcast();
         console.log("Kodiak swap executed.");
@@ -108,7 +109,8 @@ contract InteractVault is Script {
             unwrapOut,
             minAmountOut,
             swapData,
-            feeData
+            feeData,
+            spender
         );
         vm.stopBroadcast();
         console.log("Kodiak swap executed from script values.");

@@ -14,8 +14,7 @@ import {
     IsolationModeUpgradeableProxy,
     IGenericTraderRouter,
     IGenericTraderProxyV2,
-    IGenericTraderBase,
-    IOogaBoogaRouter
+    IGenericTraderBase
 } from "../interfaces/IDolomite.sol";
 import {Data} from "../data/Data.sol";
 import {IKXRouter} from "../interfaces/IKXRouter.sol";
@@ -200,13 +199,32 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         }
     }
 
-    // /**
-    //  * @notice Returns the total amount of assets held by the vault and deployed to Dolomite.
-    //  * @return The total assets.
-    //  */
-    //function totalAssets() public view override returns (uint256) {
-    //    return super.totalAssets() + totalCollateralDeposited;
-    //}
+    /**
+     * @notice Returns the total amount of assets held by the vault and deployed to Dolomite.
+     * @return The total assets in USDC (6 decimals).
+     */
+    function totalAssets() public view override returns (uint256) {
+        uint256 vaultBalance = super.totalAssets(); // USDC sitting in vault
+
+        if (totalCollateralDeposited == 0) {
+            return vaultBalance + totalAssetsInOrderly;
+        }
+
+        // Get iBGT price from Dolomite (36 - 18 = 1e18 precision)
+        uint256 ibgtPrice = DOLOMITE_MARGIN.getMarketPrice(IBGT_MARKET_ID).value;
+
+        // Convert iBGT collateral to USDC equivalent:
+        // amount (1e18) * price (1e18) / 1e30 = result in 1e6 (USDC decimals)
+        uint256 collateralValueUSDC = (totalCollateralDeposited * ibgtPrice) / 1e30;
+
+        // Net asset value = vault USDC + collateral value in USD - debt + Orderly assets
+        uint256 gross = vaultBalance + collateralValueUSDC + totalAssetsInOrderly;
+
+        // Subtract debt (safe: if debt > gross, return 0)
+        if (totalAssetBorrowed >= gross) return 0;
+        return gross - totalAssetBorrowed;
+    }
+
     ////////////////////////////////////////////////////////////////////////////
     //////////////////////////// SWAP FUNCTIONS ////////////////////////////////
     ////////////////////////////////////////////////////////////////////////////
@@ -234,8 +252,13 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         bool unwrapOut,
         uint256 minAmountOut,
         IKXRouter.SwapData calldata swapDatas,
-        IKXRouter.FeeData calldata feeDatas
+        IKXRouter.FeeData calldata feeDatas,
+        address _spender
     ) external nonReentrant onlyRole(OPERATOR_ROLE) {
+        if (minAmountOut == 0) revert Events.SlippageTooHigh();
+
+        uint256 balanceBefore = IERC20(tokenOut).balanceOf(address(this));
+
         IKXRouter.InputAmount memory input = IKXRouter.InputAmount({
             token: tokenIn,
             wrap: wrapIn,
@@ -249,11 +272,14 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             receiver: address(this)
         });
 
-        TransferHelper.safeApprove(tokenIn, address(KXRouter), amountIn);
+        TransferHelper.safeApprove(tokenIn, _spender, amountIn);
 
         KXRouter.swap(input, output, swapDatas, feeDatas);
 
-        TransferHelper.safeApprove(tokenIn, address(KXRouter), 0);
+        TransferHelper.safeApprove(tokenIn, _spender, 0);
+
+        uint256 received = IERC20(tokenOut).balanceOf(address(this)) - balanceBefore;
+        if (received < minAmountOut) revert Events.SlippageTooHigh();
     }
     ////////////////////////////////////////////////////////////////////////////
     //////////////////////// ORDERLY FUNCTIONS /////////////////////////////////
@@ -282,6 +308,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
     ) external nonReentrant onlyRole(OPERATOR_ROLE) whenNotPaused {
         IERC20(assetDeposit).safeIncreaseAllowance(ivault, data.tokenAmount);
         IVault(ivault).deposit{value: fee}(data);
+        totalAssetsInOrderly += data.tokenAmount;
     }
 
     ////////////////////////////////////////////////////////////////////////////
@@ -406,8 +433,8 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         uint256 repayAmount = _amount;
 
         if (repayAmount == 0) {
-            // Add 1% buffer for accrued interest
-            repayAmount = (totalAssetBorrowed * 101) / 100;
+            // Add configurable buffer for accrued interest
+            repayAmount = (totalAssetBorrowed * (10000 + interestBufferBps)) / 10000;
         }
 
         if (repayAmount == 0) revert Events.ZeroAmount();
@@ -449,16 +476,18 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
 
     /**
      * @notice Repay debt by zapping collateral to debt asset
+     * @param zapAmountiBGT Amount of iBGT to zap (0 = zap all collateral)
      * @param minUSDCOut Minimum USDC to receive from zap
-     * @param expectedUSDCOut Quote USDC to receive from zap
-     * @param pathDefinition Encoded swap route data for the zap (from aggregator API)
+     * @param tradeData Encoded trade data for the zap (from aggregator API)
+     * @param traderAddress Address of the trader contract to use for zapping
      * @dev This zaps diBGT collateral in the borrow account to USDC and uses it to repay debt
      * @dev Uses 2-step process: unwrap diBGT → iBGT, then swap iBGT → USDC
      */
-    function repayDebtWithCollateralAsset(
+    function repayDebtWithCollateral(
+        uint256 zapAmountiBGT,
         uint256 minUSDCOut,
-        uint256 expectedUSDCOut,
-        bytes calldata pathDefinition
+        bytes calldata tradeData,
+        address traderAddress
     )
         external
         nonReentrant
@@ -466,16 +495,19 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         onlyTradeCycle(Data.TradeCycleStatus.OPEN)
         whenNotPaused
     {
-        // Get collateral amount
-        (int256 collateralBalance, ) = getDebtAccountBalanceFromDolomite();
-        if (collateralBalance <= 0) revert Events.NoCollateralToZap();
-        uint256 zapAmount = uint256(collateralBalance);
+        // Determine amount to zap
+        uint256 zapAmount = zapAmountiBGT;
+        if (zapAmount == 0) {
+            (int256 collateralBalance, ) = getDebtAccountBalanceFromDolomite();
+            if (collateralBalance <= 0) revert Events.NoCollateralToZap();
+            zapAmount = uint256(collateralBalance);
+        }
 
-        // Setup 2 traders for GenericTraderRouter: unwrap diBGT → iBGT, then swap iBGT → USDC
+        // Set up trader path: unwrap diBGT -> iBGT, then swap iBGT -> USDC
         IGenericTraderBase.TraderParam[]
             memory tradersPath = new IGenericTraderBase.TraderParam[](2);
 
-        // Trader 1: Unwrap diBGT → iBGT
+        // Unwrap diBGT to iBGT
         tradersPath[0] = IGenericTraderBase.TraderParam({
             traderType: IGenericTraderBase.TraderType.IsolationModeUnwrapper,
             makerAccountIndex: 0,
@@ -483,29 +515,12 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             tradeData: bytes("")
         });
 
-        // Trader 2: Swap iBGT → USDC (via Dolomite's Ooga Booga adapter)
-        IOogaBoogaRouter.swapTokenInfo memory tokenInfo = IOogaBoogaRouter
-            .swapTokenInfo({
-                inputToken: address(collateralAsset),
-                inputAmount: zapAmount,
-                outputToken: address(borrowAsset),
-                outputQuote: expectedUSDCOut,
-                outputMin: minUSDCOut,
-                outputReceiver: DOLOMITE_OOGA_ADAPTER
-            });
-
-        bytes memory orderData = abi.encode(
-            tokenInfo,
-            pathDefinition,
-            OOGABOOGA_EXECUTOR,
-            2
-        );
-
+        // Swap iBGT to USDC via aggregator
         tradersPath[1] = IGenericTraderBase.TraderParam({
             traderType: IGenericTraderBase.TraderType.ExternalLiquidity,
             makerAccountIndex: 0,
-            trader: DOLOMITE_OOGA_ADAPTER,
-            tradeData: orderData
+            trader: traderAddress,
+            tradeData: tradeData
         });
 
         // Market path: diBGT → iBGT → USDC
@@ -538,33 +553,28 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         // Execute the zap
         GENERIC_TRADER_ROUTER.swapExactInputForOutput(DIBGT_MARKET_ID, params);
 
-        // Handle remaining collateral
-        //After the zap, the remaining collateral is now in borrowAsset
-        (, int256 remainingCollateral) = getDebtAccountBalanceFromDolomite();
+        // After zapping, check debt and transfer remaining collateral back
+        (
+            int256 remainingCollateral,
+            int256 remainingDebt
+        ) = getDebtAccountBalanceFromDolomite();
 
-        // Reset tracking if fully paid
-        if (remainingCollateral >= 0) {
-            totalAssetBorrowed = 0;
-            totalCollateralDeposited = 0;
+        // If debt is paid off and there's remaining collateral, transfer it back
+        if (remainingDebt >= 0 && remainingCollateral > 0) {
+            BORROW_POSITION_ROUTER.transferBetweenAccounts(
+                DIBGT_MARKET_ID,
+                BORROW_ACCOUNT,
+                MAIN_ACCOUNT,
+                DIBGT_MARKET_ID,
+                uint256(remainingCollateral),
+                IBorrowPositionRouter.BalanceCheckFlag.None
+            );
         }
 
-        //Transfer remainingCollateral to vault
-        BORROW_POSITION_ROUTER.transferBetweenAccounts(
-            DIBGT_MARKET_ID,
-            BORROW_ACCOUNT,
-            MAIN_ACCOUNT,
-            USDC_MARKET_ID,
-            uint256(remainingCollateral),
-            IBorrowPositionRouter.BalanceCheckFlag.None
-        );
-
-        DEPOSIT_WITHDRAWAL_ROUTER.withdrawWei(
-            0,
-            MAIN_ACCOUNT,
-            USDC_MARKET_ID,
-            uint256(remainingCollateral),
-            IDepositWithdrawalRouter.EventFlag.None
-        );
+        // Reset tracking if fully paid
+        if (remainingDebt >= 0) {
+            totalAssetBorrowed = 0;
+        }
 
         emit Events.DebtRepaidWithCollateralAsset(uint256(remainingCollateral));
     }
@@ -789,14 +799,20 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
     }
 
     /**
-     * @notice Leverage ratio
+     * @notice Leverage ratio normalized to USD values
      * @return Leverage (1e18 scale, 1e18 = 1x)
      */
     function getLeverageRatio() external view returns (uint256) {
         if (totalCollateralDeposited == 0) return 1e18;
-        return
-            ((totalCollateralDeposited + totalAssetBorrowed) * 1e18) /
-            totalCollateralDeposited;
+
+        uint256 ibgtPrice = DOLOMITE_MARGIN.getMarketPrice(IBGT_MARKET_ID).value;
+        // Collateral value in USDC (6 decimals)
+        uint256 collateralValueUSDC = (totalCollateralDeposited * ibgtPrice) / 1e30;
+
+        if (collateralValueUSDC == 0) return 1e18;
+
+        // Leverage = (collateral_usd + borrowed_usd) / collateral_usd (1e18 scale)
+        return ((collateralValueUSDC + totalAssetBorrowed) * 1e18) / collateralValueUSDC;
     }
 
     /**
