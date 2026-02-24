@@ -3,7 +3,7 @@ pragma solidity ^0.8.10;
 
 import {Test, console} from "forge-std/Test.sol";
 import {DiracHoneyPotV1} from "../src/contracts/DiracHoneyPotV1.sol";
-import {IDolomiteMargin} from "../src/interfaces/IDolomite.sol";
+import {IDolomiteMargin, IDolomiteIsolationModeToken} from "../src/interfaces/IDolomite.sol";
 import {IVault, VaultTypes} from "../src/interfaces/IOrderly.sol";
 import {IKXRouter} from "../src/interfaces/IKXRouter.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -377,79 +377,86 @@ contract DiracHoneyPotV1Test is Test {
     // Unwind Position Test
     // ============================================
 
-    // function test_UnwindPosition() public {
-    //     console.log("Testing Position Unwind");
-    //     console.log("===========================================");
+    function test_UnwindPosition() public {
+        console.log("Testing Position Unwind");
+        console.log("===========================================");
 
-    //     // Setup: Create leveraged position first
-    //     uint256 userDeposit = 10000e6; // 10k USDC
-    //     deal(USDC, user1, userDeposit);
+        // Setup: Create leveraged position first
+        uint256 userDeposit = 10000e6; // 10k USDC
+        deal(USDC, user1, userDeposit);
 
-    //     vm.startPrank(user1);
-    //     IERC20(USDC).approve(address(vault), userDeposit);
-    //     vault.deposit(userDeposit, user1);
-    //     vm.stopPrank();
+        vm.startPrank(user1);
+        IERC20(USDC).approve(address(vault), userDeposit);
+        vault.deposit(userDeposit, user1);
+        vm.stopPrank();
 
-    //     vm.prank(admin);
-    //     vault.startTradeCycle(7 days);
+        vm.prank(admin);
+        vault.startTradeCycle(7 days);
 
-    //     vm.startPrank(operator);
+        vm.startPrank(operator);
 
-    //     // Simulate strategy: swap, supply, borrow
-    //     uint256 ibgtAmount = 9500 ether;
-    //     deal(iBGT, address(vault), ibgtAmount);
-    //     vault.supplyCollateralToDolomite(ibgtAmount);
+        // Simulate strategy: swap, supply, borrow
+        uint256 ibgtAmount = 9500 ether;
+        deal(iBGT, address(vault), ibgtAmount);
+        vault.supplyCollateralToDolomite(ibgtAmount);
 
-    //     uint256 borrowAmount = 5 * 1e6; // 5 USDC - minimal amount to avoid LTV limits
-    //     vault.borrowAssetFromDolomite(borrowAmount);
+        uint256 borrowAmount = 5 * 1e6; // 5 USDC - minimal amount to avoid LTV limits
+        vault.borrowAssetFromDolomite(borrowAmount);
 
-    //     console.log("Position opened with", borrowAmount / 1e6, "USDC debt");
+        console.log("Position opened with", borrowAmount / 1e6, "USDC debt");
 
-    //     // ========== Unwind Process ==========
+        vm.stopPrank();
 
-    //     // Step 1: Ensure vault has USDC to repay (simulate profit or funding)
-    //     uint256 repayAmount = (borrowAmount * 110) / 100; // 10% buffer for interest
-    //     deal(USDC, address(vault), repayAmount); // 6 decimals
+        // Fetch isolation proxy created by Dolomite and set it on vault
+        address proxyAddr = IDolomiteIsolationModeToken(diBGT).getVaultByAccount(address(vault));
+        vm.prank(admin);
+        vault.setDolomiteIsolationProxy(proxyAddr);
 
-    //     // Step 2: Repay debt
-    //     vault.repayDebtToDolomite(0); // 0 = auto-calculate with buffer
+        vm.startPrank(operator);
 
-    //     console.log("Debt repaid");
-    //     assertEq(vault.totalAssetBorrowed(), 0);
+        // ========== Unwind Process ==========
 
-    //     // Step 3: Withdraw collateral from Dolomite
-    //     vault.withdrawCollateralFromDolomite(0); // 0 = withdraw all
+        // Step 1: Ensure vault has USDC to repay (simulate profit or funding)
+        uint256 repayAmount = (borrowAmount * 110) / 100; // 10% buffer for interest
+        deal(USDC, address(vault), repayAmount); // 6 decimals
 
-    //     console.log("Collateral withdrawn");
-    //     assertEq(vault.totalCollateralDeposited(), 0);
-    //     assertEq(IERC20(iBGT).balanceOf(address(vault)), ibgtAmount);
+        // Step 2: Repay debt (also withdraws collateral internally)
+        vault.repayDebtToDolomite(0); // 0 = auto-calculate with buffer
 
-    //     // Step 4: Swap iBGT back to USDC (simulate)
-    //     uint256 usdcReceived = 9000e6; // Simulate swap output
-    //     deal(USDC, address(vault), usdcReceived);
+        console.log("Debt repaid and collateral withdrawn");
+        assertEq(vault.totalAssetBorrowed(), 0);
+        assertEq(vault.totalCollateralDeposited(), 0);
+        assertEq(IERC20(iBGT).balanceOf(address(vault)), ibgtAmount);
 
-    //     console.log("Swapped iBGT back to", usdcReceived / 1e6, "USDC");
+        // Step 3: Swap iBGT back to USDC (simulate)
+        uint256 usdcReceived = 9000e6; // Simulate swap output
+        deal(USDC, address(vault), usdcReceived);
 
-    //     vm.stopPrank();
+        console.log("Swapped iBGT back to", usdcReceived / 1e6, "USDC");
 
-    //     // Step 5: Close trade cycle
-    //     vm.startPrank(admin);
-    //     vault.requestToEndTradeCycle();
-    //     vault.endTradeCycle();
-    //     vm.stopPrank();
+        vm.stopPrank();
 
-    //     console.log("Trade cycle closed");
+        // Step 4: Close trade cycle
+        vm.startPrank(admin);
+        vault.requestToEndTradeCycle();
+        vault.endTradeCycle();
+        vm.stopPrank();
 
-    //     // Step 6: User can now withdraw
-    //     vm.startPrank(user1);
-    //     uint256 userShares = vault.balanceOf(user1);
-    //     vault.redeem(userShares, user1, user1);
+        console.log("Trade cycle closed");
 
-    //     console.log("User withdrew all shares");
-    //     console.log("===========================================\n");
+        // Step 5: User can now withdraw
+        vm.startPrank(user1);
+        uint256 userShares = vault.balanceOf(user1);
+        vault.redeem(userShares, user1, user1);
 
-    //     vm.stopPrank();
-    // }
+        uint256 userBalance = IERC20(USDC).balanceOf(user1);
+        assertGt(userBalance, 0, "User should receive USDC after redemption");
+
+        console.log("User withdrew all shares, received", userBalance / 1e6, "USDC");
+        console.log("===========================================\n");
+
+        vm.stopPrank();
+    }
 
     // ============================================
     // Dolomite Integration Tests
@@ -507,35 +514,42 @@ contract DiracHoneyPotV1Test is Test {
         vm.stopPrank();
     }
 
-    // function test_RepayDebtToDolomite() public {
-    //     uint256 collateralAmount = 100 ether;
-    //     uint256 borrowAmount = 1 * 1e6; // 1 USDC - minimal to avoid LTV limits
+    function test_RepayDebtToDolomite() public {
+        uint256 collateralAmount = 100 ether;
+        uint256 borrowAmount = 1 * 1e6; // 1 USDC - minimal to avoid LTV limits
 
-    //     // Setup position
-    //     deal(iBGT, address(vault), collateralAmount);
+        // Setup position
+        deal(iBGT, address(vault), collateralAmount);
 
-    //     vm.prank(admin);
-    //     vault.startTradeCycle(1 days);
+        vm.prank(admin);
+        vault.startTradeCycle(1 days);
 
-    //     vm.startPrank(operator);
+        vm.startPrank(operator);
 
-    //     vault.supplyCollateralToDolomite(collateralAmount);
-    //     vault.borrowAssetFromDolomite(borrowAmount);
+        vault.supplyCollateralToDolomite(collateralAmount);
+        vault.borrowAssetFromDolomite(borrowAmount);
 
-    //     // Get USDC to repay
-    //     uint256 repayAmount = borrowAmount + (borrowAmount * 10) / 100;
-    //     deal(USDC, address(vault), repayAmount); // 6 decimals
+        vm.stopPrank();
 
-    //     vault.repayDebtToDolomite(0);
+        // Fetch isolation proxy created by Dolomite and set it on vault
+        address proxyAddr = IDolomiteIsolationModeToken(diBGT).getVaultByAccount(address(vault));
+        vm.prank(admin);
+        vault.setDolomiteIsolationProxy(proxyAddr);
 
-    //     assertEq(vault.totalAssetBorrowed(), 0);
+        vm.startPrank(operator);
 
-    //     // Verify collateral returned to main account
-    //     (int256 collateralInMain, ) = vault.getMainAccountBalanceFromDolomite();
-    //     assertGt(collateralInMain, 0);
+        // Get USDC to repay
+        uint256 repayAmount = borrowAmount + (borrowAmount * 10) / 100;
+        deal(USDC, address(vault), repayAmount); // 6 decimals
 
-    //     vm.stopPrank();
-    // }
+        vault.repayDebtToDolomite(0);
+
+        assertEq(vault.totalAssetBorrowed(), 0);
+        assertEq(vault.totalCollateralDeposited(), 0);
+        assertEq(IERC20(iBGT).balanceOf(address(vault)), collateralAmount);
+
+        vm.stopPrank();
+    }
 
     function test_GetLeverageRatio() public {
         assertEq(vault.getLeverageRatio(), 1e18, "No leverage initially");
@@ -553,8 +567,11 @@ contract DiracHoneyPotV1Test is Test {
         vault.borrowAssetFromDolomite(borrowed);
         vm.stopPrank();
 
-        // Leverage = (collateral + borrowed) / collateral
-        uint256 expected = ((collateral + borrowed) * 1e18) / collateral;
+        // Mirror the contract's USD-based leverage calculation
+        uint256 ibgtPrice = IDolomiteMargin(DOLOMITE_MARGIN).getMarketPrice(34).value;
+        uint256 collateralValueUSDC = (collateral * ibgtPrice) / 1e30;
+        uint256 expected = ((collateralValueUSDC + borrowed) * 1e18) / collateralValueUSDC;
+
         assertEq(vault.getLeverageRatio(), expected);
     }
 
@@ -763,8 +780,7 @@ contract DiracHoneyPotV1Test is Test {
             false,
             900 ether,
             swapData,
-            feeData,
-            address(vault.KXRouter())
+            feeData
         );
     }
 

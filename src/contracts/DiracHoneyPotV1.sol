@@ -114,16 +114,16 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         nonReentrant
         returns (uint256 assets)
     {
-        assets = convertToAssets(_shares);
+        assets = super.mint(_shares, _receiver);
         if (assets == 0) {
             revert Events.ZeroAmount();
         }
 
-        if (userDeposits[msg.sender] == 0 && assets > 0) {
+        if (userDeposits[msg.sender] == 0) {
             totalUsers++;
         }
         userDeposits[msg.sender] += assets;
-        assets = super.mint(_shares, _receiver);
+        totalTVL += assets;
     }
 
     /**
@@ -150,10 +150,10 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             revert Events.ZeroAmount();
         }
 
-        if (userDeposits[msg.sender] > _assets) {
-            userDeposits[msg.sender] -= _assets;
+        if (userDeposits[_owner] > _assets) {
+            userDeposits[_owner] -= _assets;
         } else {
-            delete userDeposits[msg.sender];
+            delete userDeposits[_owner];
             if (totalUsers > 0) {
                 totalUsers--;
             }
@@ -189,14 +189,15 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             revert Events.ZeroAmount();
         }
 
-        if (userDeposits[msg.sender] > assets) {
-            userDeposits[msg.sender] -= assets;
+        if (userDeposits[_owner] > assets) {
+            userDeposits[_owner] -= assets;
         } else {
-            delete userDeposits[msg.sender];
+            delete userDeposits[_owner];
             if (totalUsers > 0) {
                 totalUsers--;
             }
         }
+        totalTVL -= assets;
     }
 
     /**
@@ -206,7 +207,14 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
     function totalAssets() public view override returns (uint256) {
         uint256 vaultBalance = super.totalAssets(); // USDC sitting in vault
 
-        if (totalCollateralDeposited == 0) {
+        // Read real Dolomite balances to account for liquidations and interest accrual
+        (int256 mainCollateral, ) = getMainAccountBalanceFromDolomite();
+        (int256 borrowCollateral, int256 borrowDebt) = getDebtAccountBalanceFromDolomite();
+
+        // Total collateral across both accounts
+        int256 totalCollateral = mainCollateral + borrowCollateral;
+
+        if (totalCollateral <= 0) {
             return vaultBalance + totalAssetsInOrderly;
         }
 
@@ -215,25 +223,24 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
 
         // Convert iBGT collateral to USDC equivalent:
         // amount (1e18) * price (1e18) / 1e30 = result in 1e6 (USDC decimals)
-        uint256 collateralValueUSDC = (totalCollateralDeposited * ibgtPrice) / 1e30;
+        uint256 collateralValueUSDC = (uint256(totalCollateral) * ibgtPrice) / 1e30;
 
-        // Net asset value = vault USDC + collateral value in USD - debt + Orderly assets
+        // Net asset value = vault USDC + collateral value in USD + Orderly assets
         uint256 gross = vaultBalance + collateralValueUSDC + totalAssetsInOrderly;
 
-        // Subtract debt (safe: if debt > gross, return 0)
-        if (totalAssetBorrowed >= gross) return 0;
-        return gross - totalAssetBorrowed;
+        // Subtract actual debt (borrowDebt is negative when debt exists)
+        uint256 debt = borrowDebt < 0 ? uint256(-borrowDebt) : 0;
+
+        if (debt >= gross) return 0;
+        return gross - debt;
     }
 
     ////////////////////////////////////////////////////////////////////////////
     //////////////////////////// SWAP FUNCTIONS ////////////////////////////////
     ////////////////////////////////////////////////////////////////////////////
-    /*
-     *
-     *
+    /**
      * @notice Executes a token swap using the KXRouter.
-     * @dev Approves the input token for the router, constructs input and output parameters,
-     * and calls the swap function on the KXRouter.
+     * @dev Approves the input token only for the hardcoded KXRouter to prevent malicious approvals.
      * @param tokenIn The address of the input token.
      * @param wrapIn Whether to wrap the input token (e.g., ETH to WETH).
      * @param amountIn The amount of the input token to swap.
@@ -242,7 +249,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
      * @param minAmountOut The minimum acceptable amount of the output token to receive.
      * @param swapDatas The swap data containing router address and encoded swap instructions.
      * @param feeDatas The fee data including fee quote, surplus fee, referral code, and referral fee.
-     * @param _spender The address to approve the input token for (typically the KXRouter).
      */
     function swapKodiak(
         address tokenIn,
@@ -252,8 +258,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         bool unwrapOut,
         uint256 minAmountOut,
         IKXRouter.SwapData calldata swapDatas,
-        IKXRouter.FeeData calldata feeDatas,
-        address _spender
+        IKXRouter.FeeData calldata feeDatas
     ) external nonReentrant onlyRole(OPERATOR_ROLE) {
         if (minAmountOut == 0) revert Events.SlippageTooHigh();
 
@@ -272,11 +277,11 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             receiver: address(this)
         });
 
-        TransferHelper.safeApprove(tokenIn, _spender, amountIn);
+        TransferHelper.safeApprove(tokenIn, address(KXRouter), amountIn);
 
         KXRouter.swap(input, output, swapDatas, feeDatas);
 
-        TransferHelper.safeApprove(tokenIn, _spender, 0);
+        TransferHelper.safeApprove(tokenIn, address(KXRouter), 0);
 
         uint256 received = IERC20(tokenOut).balanceOf(address(this)) - balanceBefore;
         if (received < minAmountOut) revert Events.SlippageTooHigh();
@@ -321,10 +326,20 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
      */
     function _setOperators() internal {
         IDolomiteMargin.OperatorArg[]
-            memory args = new IDolomiteMargin.OperatorArg[](1);
+            memory args = new IDolomiteMargin.OperatorArg[](3);
 
         args[0] = IDolomiteMargin.OperatorArg({
             operator: address(DEPOSIT_WITHDRAWAL_ROUTER),
+            trusted: true
+        });
+
+        args[1] = IDolomiteMargin.OperatorArg({
+            operator: address(BORROW_POSITION_ROUTER),
+            trusted: true
+        });
+
+        args[2] = IDolomiteMargin.OperatorArg({
+            operator: address(GENERIC_TRADER_ROUTER),
             trusted: true
         });
 
@@ -381,17 +396,33 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
     {
         if (_borrowAmount == 0) revert Events.ZeroAmount();
 
-        // Open borrow position and transfer collateral from vault account to borrow account
-        BORROW_POSITION_ROUTER.openBorrowPosition(
-            DIBGT_MARKET_ID, // isolationModeIds
-            MAIN_ACCOUNT, // fromAccountNumber
-            BORROW_ACCOUNT, // toAccountNumber
-            DIBGT_MARKET_ID, // collteralMarketId
-            totalCollateralDeposited, // collateralAmount
-            IBorrowPositionRouter.BalanceCheckFlag.From
-        );
+        if (!isBorrowPositionOpen) {
+            // First borrow: open position and transfer all collateral to borrow account
+            BORROW_POSITION_ROUTER.openBorrowPosition(
+                DIBGT_MARKET_ID,
+                MAIN_ACCOUNT,
+                BORROW_ACCOUNT,
+                DIBGT_MARKET_ID,
+                totalCollateralDeposited,
+                IBorrowPositionRouter.BalanceCheckFlag.From
+            );
+            isBorrowPositionOpen = true;
+        } else {
+            // Subsequent borrows: only transfer new collateral added since last borrow
+            (int256 mainCollateral, ) = getMainAccountBalanceFromDolomite();
+            if (mainCollateral > 0) {
+                BORROW_POSITION_ROUTER.transferBetweenAccounts(
+                    DIBGT_MARKET_ID,
+                    MAIN_ACCOUNT,
+                    BORROW_ACCOUNT,
+                    DIBGT_MARKET_ID,
+                    uint256(mainCollateral),
+                    IBorrowPositionRouter.BalanceCheckFlag.None
+                );
+            }
+        }
 
-        //Transfering borrowed USD back to account 0
+        // Transfer borrowed USDC back to main account
         BORROW_POSITION_ROUTER.transferBetweenAccounts(
             DIBGT_MARKET_ID,
             BORROW_ACCOUNT,
@@ -468,8 +499,21 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
 
         // Reset debt tracking
         totalAssetBorrowed = 0;
+        isBorrowPositionOpen = false;
 
         _withdrawCollateralFromDolomite(0);
+
+        // Withdraw any excess USDC left in Dolomite main account (from interest buffer overpayment)
+        (, int256 remainingUSDC) = getMainAccountBalanceFromDolomite();
+        if (remainingUSDC > 0) {
+            DEPOSIT_WITHDRAWAL_ROUTER.withdrawWei(
+                0,
+                MAIN_ACCOUNT,
+                USDC_MARKET_ID,
+                uint256(remainingUSDC),
+                IDepositWithdrawalRouter.EventFlag.None
+            );
+        }
 
         emit Events.DebtRepaid(repayAmount);
     }
@@ -671,9 +715,22 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
     ////////////////////////////////////////////////////////////////////////////
     /////////////////////////// SETTERS FUNCTIONS //////////////////////////////
     ////////////////////////////////////////////////////////////////////////////
-    function setDolomiteIsolationProxy(address _proxy) external onlyRole(DEFAULT_ADMIN_ROLE) { 
+    function setDolomiteIsolationProxy(address _proxy) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (_proxy == address(0)) revert Events.ZeroAddress();
         dolomiteIsolationProxy = _proxy;
+    }
+
+    /**
+     * @notice Withdraw native ETH/BERA from the vault
+     * @param _to The address to send the ETH/BERA to
+     * @param _amount The amount to withdraw (0 = withdraw all)
+     */
+    function withdrawETH(address payable _to, uint256 _amount) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (_to == address(0)) revert Events.ZeroAddress();
+        uint256 amount = _amount == 0 ? address(this).balance : _amount;
+        if (amount == 0) revert Events.ZeroAmount();
+        (bool success, ) = _to.call{value: amount}("");
+        if (!success) revert Events.TransferFailed();
     }
     ////////////////////////////////////////////////////////////////////////////
     /////////////////////////// VIEW FUNCTIONS /////////////////////////////////

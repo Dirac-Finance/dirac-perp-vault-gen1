@@ -137,7 +137,7 @@ interface IDiracHoneyPotV1 is IERC4626 {
 
     /**
      * @notice Executes a token swap using the Kodiak Router
-     * @dev Only callable by OPERATOR_ROLE
+     * @dev Only callable by OPERATOR_ROLE. Approvals are hardcoded to KXRouter.
      * @param tokenIn The address of the input token
      * @param wrapIn Whether to wrap the input token
      * @param amountIn The amount of the input token to swap
@@ -146,7 +146,6 @@ interface IDiracHoneyPotV1 is IERC4626 {
      * @param minAmountOut The minimum acceptable amount of output token
      * @param swapDatas The swap data containing router and encoded instructions
      * @param feeDatas The fee data including fee quote and referral info
-     * @param _spender The address to approve the input token for
      */
     function swapKodiak(
         address tokenIn,
@@ -156,8 +155,7 @@ interface IDiracHoneyPotV1 is IERC4626 {
         bool unwrapOut,
         uint256 minAmountOut,
         IKXRouter.SwapData calldata swapDatas,
-        IKXRouter.FeeData calldata feeDatas,
-        address _spender
+        IKXRouter.FeeData calldata feeDatas
     ) external;
 
     // ============================================

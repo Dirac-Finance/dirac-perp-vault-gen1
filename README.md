@@ -1,62 +1,141 @@
+# Dirac Honeypot Perpetual Vault
 
+An ERC-4626 leveraged vault on **Berachain** that combines Dolomite lending, Kodiak DEX swaps, and Orderly perpetuals trading into a single managed strategy.
 
-##  Dirac Honeypot Strategy Contract
+## Strategy Flow
 
-This repository contains the implementation of the **Dirac Honeypot Perps Strategy** —
-a smart contract designed to interact seamlessly with the **Honeypot Perps Protocol**, built on top of **Orderly** infrastructure.
+```
+Users deposit USDC
+       |
+       v
+  [1] Swap USDC -> iBGT  (Kodiak DEX)
+       |
+       v
+  [2] Supply iBGT to Dolomite as collateral
+       |
+       v
+  [3] Borrow USDC against collateral (Dolomite)
+       |
+       v
+  [4] Deploy borrowed USDC to Orderly for perps trading
+       |
+       v
+  [5] Unwind: repay debt -> withdraw collateral -> swap back -> return USDC to users
+```
 
----
+## Architecture
 
-###  Project Overview
+```
+src/
+  contracts/
+    DiracHoneyPotV1.sol   # Main vault — ERC-4626, swaps, Dolomite ops, Orderly deposits
+  controls/
+    Controller.sol        # Access control, trade cycle state machine, Dolomite constants
+  data/
+    Data.sol              # Shared structs and enums (TradeCycle, PositionData)
+  events/
+    Events.sol            # All events and custom errors
+  interfaces/
+    IDiracHoneyPotV1.sol  # Full vault interface
+    IDolomite.sol         # Dolomite Margin, routers, isolation mode proxy
+    IKXRouter.sol         # Kodiak DEX router
+    IOrderly.sol          # Orderly vault deposit types
 
-####  **Events**
+script/
+    Deploy.d.sol          # On-chain deployment + interaction helpers
+    DeployVault.s.sol     # Proxy deployment script
+    InteractVault.s.sol   # Operator interaction script (swap, supply, borrow)
 
-**File:** `Events.sol`
-Defines all **events** emitted by the Dirac Strategy, allowing external systems 
-to track state changes and contract activity.
+test/
+    DiracHoneyPotV1.t.sol # Fork tests against Berachain mainnet
+```
 
----
+## Key Components
 
-####  **Data**
+### DiracHoneyPotV1
 
-**File:** `Data.sol`
-Contains the **core data structures** (structs, enums, constants) shared across contracts — 
-providing a unified schema for strategy state and protocol interactions.
+The main vault contract inheriting ERC-4626 and Controller. Manages the full lifecycle:
 
----
+- **Deposits/Withdrawals** — gated by trade cycle status (`INIT`/`CLOSED` only)
+- **Kodiak Swaps** — USDC <-> iBGT via hardcoded KXRouter with slippage protection
+- **Dolomite Integration** — supply collateral, open borrow positions, repay debt, withdraw collateral, claim rewards
+- **Orderly** — deposit borrowed USDC for perpetuals trading
+- **totalAssets()** — reads live Dolomite balances (both main and borrow accounts) to reflect real collateral value and debt, accounting for liquidations and interest accrual
 
-####  **Interfaces**
+### Controller
 
-**Folder:** `interfaces/`
-Holds the **interface definitions** for interacting with external contracts, ensuring modularity and 
-clean integration with the Honeypot and Orderly protocols.
+Manages access control (Admin, Operator, Manager roles), trade cycle state machine (`INIT -> OPEN -> PENDING -> CLOSED`), pausability, and reentrancy protection. Stores all Dolomite constants and router addresses.
 
----
+### Trade Cycle
 
-####  **Contracts**
+| Status    | Allowed Operations                       |
+|-----------|------------------------------------------|
+| `INIT`    | Deposits, withdrawals, redemptions       |
+| `OPEN`    | Swaps, Dolomite ops, Orderly deposits    |
+| `PENDING` | Transition state (admin requests end)    |
+| `CLOSED`  | Deposits, withdrawals, redemptions       |
 
-**Folder:** `src/contracts/`
+## External Protocols
 
-* **Controller.sol**
-  Governs the **execution logic** of the strategy.
+| Protocol   | Purpose                          | Mainnet Address                              |
+|------------|----------------------------------|----------------------------------------------|
+| Dolomite   | Collateral/borrow margin engine  | `0x003Ca23Fd5F0ca87D01F6eC6CD14A8AE60c2b97D` |
+| Kodiak     | DEX swaps (USDC <-> iBGT)       | `0x43Dac637c4383f91B4368041E7A8687da3806Cae`  |
+| Orderly    | Perpetuals trading venue         | Configurable at initialization                |
 
-    * Checks market conditions before opening or closing positions
-    * Handles **emergency stop** and **risk control** scenarios
+### Dolomite Market IDs
 
-* **DiracHoneypotV1.sol**
-  The **main strategy contract**, orchestrating all interactions between the Dirac base contracts and the Honeypot Perps Protocol.
-  Combines control, event emission, and data management into a unified on-chain strategy.
+| Market | ID  |
+|--------|-----|
+| diBGT  | 38  |
+| iBGT   | 34  |
+| USDC   | 2   |
 
----
+## Build & Test
 
-###  Summary
+Requires [Foundry](https://book.getfoundry.sh/).
 
-| Component         | File/Path                         | Purpose                               |
-| ----------------- | --------------------------------- | ------------------------------------- |
-| **Events**        | `Events.sol`                      | Emits key protocol events             |
-| **Data**          | `Data.sol`                        | Defines structs, enums, and constants |
-| **Interfaces**    | `interfaces/`                     | Contract integration interfaces       |
-| **Controller**    | `src/contracts/Controller.sol`    | Vault control logic         |
-| **DiracHoneypotV1** | `src/contracts/DiracHoneypotV1.sol` | Core strategy logic                   |
+```bash
+# Install dependencies
+forge install
 
----
+# Build
+forge build
+
+# Run tests (forks Berachain mainnet)
+forge test -vv
+
+# Run a single test
+forge test --mt test_UnwindPosition -vvv
+```
+
+Tests run against a Berachain mainnet fork (default RPC: `https://rpc.berachain.com/`). Override with `BERA_RPC_URL` env var.
+
+## Test Coverage
+
+23 tests covering:
+
+- ERC-4626 deposit/withdraw/redeem (single and multi-user)
+- Full leverage strategy flow (deposit -> swap -> supply -> borrow -> orderly)
+- Dolomite integration (supply, borrow, repay with isolation proxy, withdraw)
+- Position unwind with trade cycle close and user redemption
+- Kodiak swap simulations (both directions, slippage protection)
+- Access control (operator-only, admin-only)
+- Edge cases (zero amounts, debt-exists guards)
+- Fuzz tests (deposit amounts, multi-user deposits, swap amounts)
+
+## Roles
+
+| Role              | Permissions                                                  |
+|-------------------|--------------------------------------------------------------|
+| `DEFAULT_ADMIN`   | Start/end trade cycles, set isolation proxy, pause, set buffer |
+| `OPERATOR_ROLE`   | Execute swaps, Dolomite ops, Orderly deposits, set Orderly assets |
+| `MANAGER_ROLE`    | Reserved for future use                                      |
+
+## Security Notes
+
+- Kodiak swap approvals are hardcoded to the KXRouter address (no user-supplied spender)
+- Borrow position uses isolation mode via Dolomite's `IsolationModeUpgradeableProxy`
+- `totalAssets()` reads live on-chain Dolomite balances rather than relying solely on internal accounting
+- Collateral withdrawal is blocked while debt exists
+- Interest buffer (default 5%, max 50%) is configurable for debt repayment overpayment

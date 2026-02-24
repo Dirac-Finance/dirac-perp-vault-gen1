@@ -58,6 +58,9 @@ contract Controller is
     /// @notice USDC balance tracked in Orderly (updated by operator)
     uint256 public totalAssetsInOrderly;
 
+    /// @notice Whether a borrow position is currently open on Dolomite
+    bool public isBorrowPositionOpen;
+
     // ============ Dolomite Constants ============
     /// @notice Main vault account
     uint256 public constant MAIN_ACCOUNT = 0;

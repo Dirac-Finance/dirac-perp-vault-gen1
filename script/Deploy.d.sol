@@ -238,11 +238,11 @@ contract DeployDirac is Script{
         vm.stopBroadcast();
     }
 
-    function swap(address contractAddress,address tokenIn, bool wrapIn, uint256 amountIn, address tokenOut, bool unwrapOut, uint256 minAmountOut, IKXRouter.SwapData memory swapDatas, IKXRouter.FeeData memory feeDatas, address _spender) public{
+    function swap(address contractAddress,address tokenIn, bool wrapIn, uint256 amountIn, address tokenOut, bool unwrapOut, uint256 minAmountOut, IKXRouter.SwapData memory swapDatas, IKXRouter.FeeData memory feeDatas) public{
 
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         vm.startBroadcast(deployerPrivateKey);
-        getVault(contractAddress).swapKodiak(tokenIn, wrapIn, amountIn, tokenOut, unwrapOut, minAmountOut, swapDatas, feeDatas, _spender);
+        getVault(contractAddress).swapKodiak(tokenIn, wrapIn, amountIn, tokenOut, unwrapOut, minAmountOut, swapDatas, feeDatas);
         vm.stopBroadcast();
     }
 
