@@ -221,6 +221,12 @@ interface IDiracHoneyPotV1 is IERC4626 {
      */
     function setAllowedTrader(address _trader, bool _allowed) external;
 
+    /**
+     * @notice Sets the reward token address
+     * @param _token The reward token address
+     */
+    function setRewardToken(address _token) external;
+
     // ============================================
     // Trade Cycle Control Functions
     // ============================================
@@ -287,6 +293,26 @@ interface IDiracHoneyPotV1 is IERC4626 {
         external
         view
         returns (uint256, uint256, uint256);
+
+    /**
+     * @notice Get all positions for a given trade cycle
+     * @param _cycleId The trade cycle ID
+     * @return positions Array of all operations recorded this cycle
+     */
+    function getCyclePositions(uint256 _cycleId)
+        external
+        view
+        returns (Data.Position[] memory positions);
+
+    /**
+     * @notice Get the number of positions for a given trade cycle
+     * @param _cycleId The trade cycle ID
+     * @return count Number of positions
+     */
+    function getCyclePositionCount(uint256 _cycleId)
+        external
+        view
+        returns (uint256 count);
 
     /**
      * @notice Get leverage ratio
@@ -362,6 +388,11 @@ interface IDiracHoneyPotV1 is IERC4626 {
      * @notice Deposit asset token
      */
     function assetDeposit() external view returns (IERC20);
+
+    /**
+     * @notice Reward token from Dolomite staking
+     */
+    function rewardToken() external view returns (IERC20);
 
     /**
      * @notice Trade cycle information
