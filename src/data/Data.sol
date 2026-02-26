@@ -11,10 +11,28 @@ library Data {
         CLOSED
     }
 
+    enum OperationType {
+        SWAP,
+        SUPPLY_COLLATERAL,
+        BORROW_ASSET,
+        DEPOSIT_ORDERLY,
+        WITHDRAW_ORDERLY,
+        REPAY_DEBT,
+        REPAY_DEBT_WITH_COLLATERAL,
+        WITHDRAW_COLLATERAL
+    }
+
+    struct Position {
+        OperationType operationType;
+        uint256 timestamp;
+        uint256 amount;
+    }
+
     struct TradeCycle {
         TradeCycleStatus status; // The status of the trade cycle
         uint256 startedAt; // The time when the trade cycle started
         uint256 endedAt; // The time when the trade cycle ended
         uint256 AmountAvailable;
+        Position[] positions; // History of all operations this cycle
     }
 }
