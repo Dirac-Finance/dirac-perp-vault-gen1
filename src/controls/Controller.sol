@@ -11,11 +11,11 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {
     IDolomiteMargin,
     IDepositWithdrawalRouter,
-    AccountBalanceLib,
     IBorrowPositionRouter,
     IGenericTraderRouter
 } from "../interfaces/IDolomite.sol";
 import {IKXRouter} from "../interfaces/IKXRouter.sol";
+import {DiracConstants} from "../libraries/DiracConstants.sol";
 
 contract Controller is
     Initializable,
@@ -25,13 +25,10 @@ contract Controller is
 {
     // ============ Role Constants ============
     bytes32 public constant OPERATOR_ROLE = keccak256("OPERATOR_ROLE");
-    bytes32 public constant MANAGER_ROLE = keccak256("MANAGER_ROLE");
 
     // ============ Core State Variables ============
     IERC20 public assetDeposit;
     address public ivault; // Orderly vault
-    mapping(address => bool) public whitelisted;
-    uint256 public maxUserDeposit;
     mapping(address => uint256) public userDeposits;
     uint256 public totalUsers;
     mapping(uint256 => Data.TradeCycle) public tradeCycles;
@@ -61,6 +58,9 @@ contract Controller is
     /// @notice Whether a borrow position is currently open on Dolomite
     bool public isBorrowPositionOpen;
 
+    /// @dev Reserved storage gap for future Controller upgrades
+    uint256[50] private __gap;
+
     // ============ Dolomite Constants ============
     /// @notice Main vault account
     uint256 public constant MAIN_ACCOUNT = 0;
@@ -72,12 +72,6 @@ contract Controller is
     uint256 public constant IBGT_MARKET_ID = 34;
     /// @notice USDC market ID
     uint256 public constant USDC_MARKET_ID = 2;
-    /// @notice Dolomite OogaBooga adapter
-    address public constant DOLOMITE_OOGA_ADAPTER =
-        0x0CE205f7bCBa70E4c03f826918c8c21073386ED3;
-    /// @notice OogaBooga executor
-    address public constant OOGABOOGA_EXECUTOR =
-        0x27F66bA3fDa600239F48526Bb26A1F8D5700ccf7;
     address public constant DIBGT_UNWRAPPER_TRADER =
         0x34E08961BFF5FE27b44F814A470970dB6e90108A;
 
@@ -113,7 +107,6 @@ contract Controller is
     ) internal onlyInitializing {
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
         _grantRole(OPERATOR_ROLE, msg.sender);
-        _grantRole(MANAGER_ROLE, msg.sender);
         __AccessControl_init();
         __Pausable_init();
         __ReentrancyGuard_init();
@@ -144,14 +137,15 @@ contract Controller is
     }
 
     function setInterestBufferBps(uint256 _bps) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        if (_bps > 5000) revert Events.InvalidBufferBps(); // max 50%
+        if (_bps > DiracConstants.BPS_SCALE / 2) revert Events.InvalidBufferBps(); // max 50%
         interestBufferBps = _bps;
         emit Events.InterestBufferUpdated(_bps);
     }
 
     function setTotalAssetsInOrderly(uint256 _amount) external onlyRole(OPERATOR_ROLE) {
+        uint256 oldAmount = totalAssetsInOrderly;
         totalAssetsInOrderly = _amount;
-        emit Events.OrderlyAssetsUpdated(_amount);
+        emit Events.OrderlyAssetsUpdated(oldAmount, _amount);
     }
 
     /**
@@ -190,6 +184,10 @@ contract Controller is
         onlyRole(DEFAULT_ADMIN_ROLE)
         whenNotPaused
     {
+        Data.TradeCycleStatus currentStatus = tradeCycles[currentTradeCycleId].status;
+        if (currentStatus != Data.TradeCycleStatus.INIT && currentStatus != Data.TradeCycleStatus.CLOSED) {
+            revert Events.CycleNotClosed();
+        }
         currentTradeCycleId = 0;
         Data.TradeCycle storage tradeCycle = tradeCycles[currentTradeCycleId];
         tradeCycle.status = Data.TradeCycleStatus.INIT;
@@ -204,6 +202,7 @@ contract Controller is
     function startTradeCycle(
         uint256 _duration
     ) external onlyRole(DEFAULT_ADMIN_ROLE) whenTradeClosed whenNotPaused {
+        if (_duration < DiracConstants.MIN_TRADE_CYCLE_DURATION) revert Events.OperationFailed();
         currentTradeCycleId = currentTradeCycleId + 1;
         Data.TradeCycle storage tradeCycle = tradeCycles[currentTradeCycleId];
         tradeCycle.AmountAvailable = assetDeposit.balanceOf(address(this));
@@ -229,15 +228,11 @@ contract Controller is
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
         Data.TradeCycle storage tradeCycle = tradeCycles[currentTradeCycleId];
         if (uint40(block.timestamp) > _newTradeCycleEndDate) {
-            revert();
+            revert Events.InvalidEndDate();
         }
 
         tradeCycle.endedAt = _newTradeCycleEndDate;
     }
-    /**
-     * @notice Updates the whitelist status of multiple users.
-     * @dev Skips the zero address. Callable only by an operator.
-
 
     /**
      * @notice Requests to end the current trade cycle.
