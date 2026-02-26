@@ -29,7 +29,7 @@ library SwapLib {
         uint256 minAmountOut,
         IKXRouter.SwapData calldata swapData,
         IKXRouter.FeeData calldata feeData
-    ) internal {
+    ) public {
         if (minAmountOut == 0) revert Events.SlippageTooHigh();
 
         uint256 balanceBefore = IERC20(tokenOut).balanceOf(address(this));
