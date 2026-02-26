@@ -7,21 +7,20 @@ import {IVault, VaultTypes} from "../interfaces/IOrderly.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {
     IDolomiteMargin,
+    IDolomiteIsolationModeToken,
     IDepositWithdrawalRouter,
     AccountBalanceLib,
     IBorrowPositionRouter,
-    IDolomiteIsolationModeToken,
     IsolationModeUpgradeableProxy,
-    IGenericTraderRouter,
     IGenericTraderProxyV2,
     IGenericTraderBase
 } from "../interfaces/IDolomite.sol";
 import {Data} from "../data/Data.sol";
 import {IKXRouter} from "../interfaces/IKXRouter.sol";
 import {Events} from "../events/Events.sol";
-import {
-    TransferHelper
-} from "@uniswap/v3-periphery/contracts/libraries/TransferHelper.sol";
+import {DolomiteLib} from "../libraries/DolomiteLib.sol";
+import {SwapLib} from "../libraries/SwapLib.sol";
+import {DiracConstants} from "../libraries/DiracConstants.sol";
 
  /// @custom:oz-upgrades-from  DiracHoneyPotV1
 contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
@@ -63,9 +62,12 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         _setOperators();
     }
 
+    ////////////////////////////////////////////////////////////////////////////
+    //////////////////////////// ERC4626 OVERRIDES /////////////////////////////
+    ////////////////////////////////////////////////////////////////////////////
+
     /**
      * @notice Deposits assets and mints corresponding shares.
-     * @dev Only allowed when the trade cycle status is INIT and the caller is whitelisted.
      * @param _assets The amount of assets to deposit.
      * @param _receiver The address receiving the minted shares.
      * @return shares The number of shares minted.
@@ -88,17 +90,16 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             revert Events.ZeroAddress();
         }
 
-        if (userDeposits[msg.sender] == 0 && _assets > 0) {
+        if (userDeposits[_receiver] == 0) {
             totalUsers++;
         }
-        userDeposits[msg.sender] += _assets;
+        userDeposits[_receiver] += _assets;
         totalTVL = totalTVL + _assets;
         shares = super.deposit(_assets, _receiver);
     }
 
     /**
      * @notice Mints shares corresponding to the specified amount of assets.
-     * @dev Only allowed when the trade cycle status is INIT and the caller is whitelisted.
      * @param _shares The number of shares to mint.
      * @param _receiver The address receiving the minted shares.
      * @return assets The amount of assets corresponding to the minted shares.
@@ -114,21 +115,22 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         nonReentrant
         returns (uint256 assets)
     {
-        assets = super.mint(_shares, _receiver);
+        assets = previewMint(_shares);
         if (assets == 0) {
             revert Events.ZeroAmount();
         }
 
-        if (userDeposits[msg.sender] == 0) {
+        if (userDeposits[_receiver] == 0) {
             totalUsers++;
         }
-        userDeposits[msg.sender] += assets;
+        userDeposits[_receiver] += assets;
         totalTVL += assets;
+
+        super.mint(_shares, _receiver);
     }
 
     /**
      * @notice Withdraws assets by burning shares.
-     * @dev Only allowed when the trade cycle status is INIT and the caller is whitelisted.
      * @param _assets The amount of assets to withdraw.
      * @param _receiver The address receiving the withdrawn assets.
      * @param _owner The owner of the shares being burned.
@@ -158,13 +160,12 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
                 totalUsers--;
             }
         }
-        totalTVL = totalTVL - _assets;
+        totalTVL = _assets > totalTVL ? 0 : totalTVL - _assets;
         shares = super.withdraw(_assets, _receiver, _owner);
     }
 
     /**
      * @notice Redeems shares for assets.
-     * @dev Only allowed when the trade cycle status is INIT and the caller is whitelisted.
      * @param _shares The number of shares to redeem.
      * @param _receiver The address receiving the redeemed assets.
      * @param _owner The owner of the shares being redeemed.
@@ -183,7 +184,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         nonReentrant
         returns (uint256 assets)
     {
-        assets = super.redeem(_shares, _receiver, _owner);
+        assets = previewRedeem(_shares);
 
         if (assets == 0) {
             revert Events.ZeroAmount();
@@ -197,7 +198,9 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
                 totalUsers--;
             }
         }
-        totalTVL -= assets;
+        totalTVL = assets > totalTVL ? 0 : totalTVL - assets;
+
+        super.redeem(_shares, _receiver, _owner);
     }
 
     /**
@@ -206,20 +209,66 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
      */
     function totalAssets() public view override returns (uint256) {
         uint256 vaultBalance = super.totalAssets(); // USDC sitting in vault
+        uint256 fallbackValue = vaultBalance + totalAssetsInOrderly;
 
-        // Read real Dolomite balances to account for liquidations and interest accrual
-        (int256 mainCollateral, ) = getMainAccountBalanceFromDolomite();
-        (int256 borrowCollateral, int256 borrowDebt) = getDebtAccountBalanceFromDolomite();
+        // Resolve Dolomite vault owner
+        address dolomiteOwner;
+        try DOLOMITE_MARGIN.getMarketTokenAddress(DIBGT_MARKET_ID) returns (address tokenAddr) {
+            try IDolomiteIsolationModeToken(tokenAddr).getVaultByAccount(address(this)) returns (address o) {
+                dolomiteOwner = o == address(0) ? address(this) : o;
+            } catch {
+                return fallbackValue;
+            }
+        } catch {
+            return fallbackValue;
+        }
+
+        // Main account collateral
+        int256 mainCollateral;
+        try DOLOMITE_MARGIN.getAccountWei(
+            IDolomiteMargin.AccountInfo({owner: dolomiteOwner, number: MAIN_ACCOUNT}),
+            DIBGT_MARKET_ID
+        ) returns (IDolomiteMargin.Wei memory w) {
+            mainCollateral = DolomiteLib.weiToSignedInt(w);
+        } catch {
+            return fallbackValue;
+        }
+
+        // Borrow account collateral and debt
+        int256 borrowCollateral;
+        int256 borrowDebt;
+        try DOLOMITE_MARGIN.getAccountWei(
+            IDolomiteMargin.AccountInfo({owner: dolomiteOwner, number: BORROW_ACCOUNT}),
+            DIBGT_MARKET_ID
+        ) returns (IDolomiteMargin.Wei memory w) {
+            borrowCollateral = DolomiteLib.weiToSignedInt(w);
+        } catch {
+            return fallbackValue;
+        }
+
+        try DOLOMITE_MARGIN.getAccountWei(
+            IDolomiteMargin.AccountInfo({owner: dolomiteOwner, number: BORROW_ACCOUNT}),
+            USDC_MARKET_ID
+        ) returns (IDolomiteMargin.Wei memory w) {
+            borrowDebt = DolomiteLib.weiToSignedInt(w);
+        } catch {
+            return fallbackValue;
+        }
 
         // Total collateral across both accounts
         int256 totalCollateral = mainCollateral + borrowCollateral;
 
         if (totalCollateral <= 0) {
-            return vaultBalance + totalAssetsInOrderly;
+            return fallbackValue;
         }
 
         // Get iBGT price from Dolomite (36 - 18 = 1e18 precision)
-        uint256 ibgtPrice = DOLOMITE_MARGIN.getMarketPrice(IBGT_MARKET_ID).value;
+        uint256 ibgtPrice;
+        try DOLOMITE_MARGIN.getMarketPrice(IBGT_MARKET_ID) returns (IDolomiteMargin.MonetaryPrice memory p) {
+            ibgtPrice = p.value;
+        } catch {
+            return fallbackValue;
+        }
 
         // Convert iBGT collateral to USDC equivalent:
         // amount (1e18) * price (1e18) / 1e30 = result in 1e6 (USDC decimals)
@@ -238,15 +287,15 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
     ////////////////////////////////////////////////////////////////////////////
     //////////////////////////// SWAP FUNCTIONS ////////////////////////////////
     ////////////////////////////////////////////////////////////////////////////
+
     /**
      * @notice Executes a token swap using the KXRouter.
-     * @dev Approves the input token only for the hardcoded KXRouter to prevent malicious approvals.
      * @param tokenIn The address of the input token.
-     * @param wrapIn Whether to wrap the input token (e.g., ETH to WETH).
+     * @param wrapIn Whether to wrap the input token.
      * @param amountIn The amount of the input token to swap.
      * @param tokenOut The address of the output token.
-     * @param unwrapOut Whether to unwrap the output token (e.g., WETH to ETH).
-     * @param minAmountOut The minimum acceptable amount of the output token to receive.
+     * @param unwrapOut Whether to unwrap the output token.
+     * @param minAmountOut The minimum acceptable amount of the output token.
      * @param swapDatas The swap data containing router address and encoded swap instructions.
      * @param feeDatas The fee data including fee quote, surplus fee, referral code, and referral fee.
      */
@@ -260,32 +309,22 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         IKXRouter.SwapData calldata swapDatas,
         IKXRouter.FeeData calldata feeDatas
     ) external nonReentrant onlyRole(OPERATOR_ROLE) {
-        if (minAmountOut == 0) revert Events.SlippageTooHigh();
-
-        uint256 balanceBefore = IERC20(tokenOut).balanceOf(address(this));
-
-        IKXRouter.InputAmount memory input = IKXRouter.InputAmount({
-            token: tokenIn,
-            wrap: wrapIn,
-            amount: amountIn
-        });
-
-        IKXRouter.OutputAmount memory output = IKXRouter.OutputAmount({
-            token: tokenOut,
-            unwrap: unwrapOut,
-            minAmountOut: minAmountOut,
-            receiver: address(this)
-        });
-
-        TransferHelper.safeApprove(tokenIn, address(KXRouter), amountIn);
-
-        KXRouter.swap(input, output, swapDatas, feeDatas);
-
-        TransferHelper.safeApprove(tokenIn, address(KXRouter), 0);
-
-        uint256 received = IERC20(tokenOut).balanceOf(address(this)) - balanceBefore;
-        if (received < minAmountOut) revert Events.SlippageTooHigh();
+        if (!_isAllowedSwapToken(tokenIn) || !_isAllowedSwapToken(tokenOut)) {
+            revert Events.SwapTokenNotAllowed();
+        }
+        SwapLib.executeSwap(
+            KXRouter,
+            tokenIn,
+            wrapIn,
+            amountIn,
+            tokenOut,
+            unwrapOut,
+            minAmountOut,
+            swapDatas,
+            feeDatas
+        );
     }
+
     ////////////////////////////////////////////////////////////////////////////
     //////////////////////// ORDERLY FUNCTIONS /////////////////////////////////
     ////////////////////////////////////////////////////////////////////////////
@@ -293,7 +332,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
     /**
      * @notice Delegates signer for Orderly
      * @param data The data for the delegate signer
-     * @dev Only allowed when the trade cycle status is INIT and the caller is whitelisted.
      */
     function delegateSigner(
         VaultTypes.VaultDelegate calldata data
@@ -311,9 +349,9 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         VaultTypes.VaultDepositFE calldata data,
         uint256 fee
     ) external nonReentrant onlyRole(OPERATOR_ROLE) whenNotPaused {
+        totalAssetsInOrderly += data.tokenAmount;
         IERC20(assetDeposit).safeIncreaseAllowance(ivault, data.tokenAmount);
         IVault(ivault).deposit{value: fee}(data);
-        totalAssetsInOrderly += data.tokenAmount;
     }
 
     ////////////////////////////////////////////////////////////////////////////
@@ -322,7 +360,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
 
     /**
      * @notice Internal function to authorize Dolomite routers
-     * @dev Must be called to allow routers to manipulate this contract's accounts
      */
     function _setOperators() internal {
         IDolomiteMargin.OperatorArg[]
@@ -364,10 +401,8 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         uint256 contractBalance = collateralAsset.balanceOf(address(this));
         if (_amount > contractBalance) revert Events.InsufficientBalance();
 
-        // Approve Dolomite router
         collateralAsset.safeIncreaseAllowance(address(DEPOSIT_WITHDRAWAL_ROUTER), _amount);
 
-        // Deposit to Dolomite account 0
         DEPOSIT_WITHDRAWAL_ROUTER.depositWei(
             DIBGT_MARKET_ID,
             MAIN_ACCOUNT,
@@ -383,7 +418,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
 
     /**
      * @notice Borrow USDC against iBGT collateral
-     * @param _borrowAmount Amount of ETH to borrow (in wei, 18 decimals)
+     * @param _borrowAmount Amount of USDC to borrow
      */
     function borrowAssetFromDolomite(
         uint256 _borrowAmount
@@ -397,7 +432,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         if (_borrowAmount == 0) revert Events.ZeroAmount();
 
         if (!isBorrowPositionOpen) {
-            // First borrow: open position and transfer all collateral to borrow account
             BORROW_POSITION_ROUTER.openBorrowPosition(
                 DIBGT_MARKET_ID,
                 MAIN_ACCOUNT,
@@ -408,7 +442,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             );
             isBorrowPositionOpen = true;
         } else {
-            // Subsequent borrows: only transfer new collateral added since last borrow
             (int256 mainCollateral, ) = getMainAccountBalanceFromDolomite();
             if (mainCollateral > 0) {
                 BORROW_POSITION_ROUTER.transferBetweenAccounts(
@@ -422,7 +455,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             }
         }
 
-        // Transfer borrowed USDC back to main account
         BORROW_POSITION_ROUTER.transferBetweenAccounts(
             DIBGT_MARKET_ID,
             BORROW_ACCOUNT,
@@ -434,7 +466,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
 
         totalAssetBorrowed += _borrowAmount;
 
-        // Withdraw USDC borrowed from Dolomite
         DEPOSIT_WITHDRAWAL_ROUTER.withdrawWei(
             0,
             MAIN_ACCOUNT,
@@ -448,8 +479,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
 
     /**
      * @notice Repay USDC debt and close borrow position
-     * @param _amount Amount to repay (0 = repay with 10% buffer for interest)
-     * @dev After this, collateral will be back in account 0 (still in Dolomite)
+     * @param _amount Amount to repay (0 = repay with configurable buffer for interest)
      */
     function repayDebtToDolomite(
         uint256 _amount
@@ -464,13 +494,13 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         uint256 repayAmount = _amount;
 
         if (repayAmount == 0) {
-            // Add configurable buffer for accrued interest
-            repayAmount = (totalAssetBorrowed * (10000 + interestBufferBps)) / 10000;
+            (, int256 actualDebt) = getDebtAccountBalanceFromDolomite();
+            uint256 debtAbs = actualDebt < 0 ? uint256(-actualDebt) : 0;
+            repayAmount = (debtAbs * (DiracConstants.BPS_SCALE + interestBufferBps)) / DiracConstants.BPS_SCALE;
         }
 
         if (repayAmount == 0) revert Events.ZeroAmount();
 
-        // Approve and deposit USDC to main account in order to repay the debt
         borrowAsset.safeIncreaseAllowance(address(DEPOSIT_WITHDRAWAL_ROUTER), repayAmount);
 
         DEPOSIT_WITHDRAWAL_ROUTER.depositWei(
@@ -481,7 +511,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             IDepositWithdrawalRouter.EventFlag.None
         );
 
-        // Repay all debt in borrow account using funds from main account
         BORROW_POSITION_ROUTER.repayAllForBorrowPosition(
             DIBGT_MARKET_ID,
             MAIN_ACCOUNT,
@@ -490,20 +519,18 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             AccountBalanceLib.BalanceCheckFlag.From
         );
 
-        //Close Borrow position and send back collateral to main account
         IsolationModeUpgradeableProxy(dolomiteIsolationProxy)
             .closeBorrowPositionWithUnderlyingVaultToken(
                 BORROW_ACCOUNT,
                 MAIN_ACCOUNT
             );
 
-        // Reset debt tracking
         totalAssetBorrowed = 0;
         isBorrowPositionOpen = false;
 
-        _withdrawCollateralFromDolomite(0);
+        _withdrawCollateral(0);
 
-        // Withdraw any excess USDC left in Dolomite main account (from interest buffer overpayment)
+        // Withdraw any excess USDC left in Dolomite main account
         (, int256 remainingUSDC) = getMainAccountBalanceFromDolomite();
         if (remainingUSDC > 0) {
             DEPOSIT_WITHDRAWAL_ROUTER.withdrawWei(
@@ -524,8 +551,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
      * @param minUSDCOut Minimum USDC to receive from zap
      * @param tradeData Encoded trade data for the zap (from aggregator API)
      * @param traderAddress Address of the trader contract to use for zapping
-     * @dev This zaps diBGT collateral in the borrow account to USDC and uses it to repay debt
-     * @dev Uses 2-step process: unwrap diBGT → iBGT, then swap iBGT → USDC
      */
     function repayDebtWithCollateral(
         uint256 zapAmountiBGT,
@@ -539,7 +564,8 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         onlyTradeCycle(Data.TradeCycleStatus.OPEN)
         whenNotPaused
     {
-        // Determine amount to zap
+        if (!allowedTraders[traderAddress]) revert Events.TraderNotAllowed();
+
         uint256 zapAmount = zapAmountiBGT;
         if (zapAmount == 0) {
             (int256 collateralBalance, ) = getDebtAccountBalanceFromDolomite();
@@ -547,41 +573,16 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             zapAmount = uint256(collateralBalance);
         }
 
-        // Set up trader path: unwrap diBGT -> iBGT, then swap iBGT -> USDC
+        // Build trader path: unwrap diBGT -> iBGT, then swap iBGT -> USDC
         IGenericTraderBase.TraderParam[]
-            memory tradersPath = new IGenericTraderBase.TraderParam[](2);
+            memory tradersPath = _buildZapTradersPath(traderAddress, tradeData);
 
-        // Unwrap diBGT to iBGT
-        tradersPath[0] = IGenericTraderBase.TraderParam({
-            traderType: IGenericTraderBase.TraderType.IsolationModeUnwrapper,
-            makerAccountIndex: 0,
-            trader: DIBGT_UNWRAPPER_TRADER,
-            tradeData: bytes("")
-        });
-
-        // Swap iBGT to USDC via aggregator
-        tradersPath[1] = IGenericTraderBase.TraderParam({
-            traderType: IGenericTraderBase.TraderType.ExternalLiquidity,
-            makerAccountIndex: 0,
-            trader: traderAddress,
-            tradeData: tradeData
-        });
-
-        // Market path: diBGT → iBGT → USDC
+        // Market path: diBGT -> iBGT -> USDC
         uint256[] memory marketIdsPath = new uint256[](3);
         marketIdsPath[0] = DIBGT_MARKET_ID;
         marketIdsPath[1] = IBGT_MARKET_ID;
         marketIdsPath[2] = USDC_MARKET_ID;
 
-        // User config
-        IGenericTraderProxyV2.UserConfig
-            memory userConfig = IGenericTraderProxyV2.UserConfig({
-                deadline: block.timestamp + 300,
-                balanceCheckFlag: AccountBalanceLib.BalanceCheckFlag.Both,
-                eventType: IGenericTraderProxyV2.EventEmissionType.None
-            });
-
-        // Swap params
         IGenericTraderProxyV2.SwapExactInputForOutputParams
             memory params = IGenericTraderProxyV2
                 .SwapExactInputForOutputParams({
@@ -591,10 +592,13 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
                     minOutputAmountWei: minUSDCOut,
                     tradersPath: tradersPath,
                     makerAccounts: new IDolomiteMargin.AccountInfo[](0),
-                    userConfig: userConfig
+                    userConfig: IGenericTraderProxyV2.UserConfig({
+                        deadline: block.timestamp + DiracConstants.SWAP_DEADLINE_BUFFER,
+                        balanceCheckFlag: AccountBalanceLib.BalanceCheckFlag.Both,
+                        eventType: IGenericTraderProxyV2.EventEmissionType.None
+                    })
                 });
 
-        // Execute the zap
         GENERIC_TRADER_ROUTER.swapExactInputForOutput(DIBGT_MARKET_ID, params);
 
         // After zapping, check debt and transfer remaining collateral back
@@ -603,7 +607,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             int256 remainingDebt
         ) = getDebtAccountBalanceFromDolomite();
 
-        // If debt is paid off and there's remaining collateral, transfer it back
         if (remainingDebt >= 0 && remainingCollateral > 0) {
             BORROW_POSITION_ROUTER.transferBetweenAccounts(
                 DIBGT_MARKET_ID,
@@ -615,18 +618,20 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
             );
         }
 
-        // Reset tracking if fully paid
         if (remainingDebt >= 0) {
             totalAssetBorrowed = 0;
         }
+
+        // Sync collateral counter with actual Dolomite state
+        (int256 mainCol, ) = getMainAccountBalanceFromDolomite();
+        totalCollateralDeposited = mainCol > 0 ? uint256(mainCol) : 0;
 
         emit Events.DebtRepaidWithCollateralAsset(uint256(remainingCollateral));
     }
 
     /**
-     * @notice Withdraw iBGT from Dolomite
+     * @notice Withdraw iBGT from Dolomite (external entry point)
      * @param _amount Amount of iBGT to withdraw (0 = withdraw all)
-     * @dev Requires all debt to be repaid first
      */
     function withdrawCollateralFromDolomite(
         uint256 _amount
@@ -637,68 +642,13 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         onlyTradeCycle(Data.TradeCycleStatus.OPEN)
         whenNotPaused
     {
-        if (totalAssetBorrowed > 0) revert Events.DebtExists();
-
-        uint256 withdrawAmount = _amount;
-
-        // If amount is 0, withdraw all
-        if (withdrawAmount == 0) {
-            withdrawAmount = totalCollateralDeposited;
-        }
-
-        if (withdrawAmount == 0) revert Events.ZeroAmount();
-        if (withdrawAmount > totalCollateralDeposited)
-            revert Events.InsufficientBalance();
-
-        // Withdraw iBGT from Dolomite
-        DEPOSIT_WITHDRAWAL_ROUTER.withdrawWei(
-            DIBGT_MARKET_ID,
-            MAIN_ACCOUNT,
-            DIBGT_MARKET_ID,
-            withdrawAmount,
-            IDepositWithdrawalRouter.EventFlag.None
-        );
-
-        totalCollateralDeposited -= withdrawAmount;
-
-        emit Events.CollateralWithdrawn(withdrawAmount);
+        (, int256 actualDebt) = getDebtAccountBalanceFromDolomite();
+        if (actualDebt < 0) revert Events.DebtExists();
+        _withdrawCollateral(_amount);
     }
 
-    /**
-     * @notice Internal function to withdraw iBGT from  after repaying
-     * @param _amount Amount of iBGT to withdraw (0 = withdraw all)
-     * @dev Requires all debt to be repaid first
-     */
-    function _withdrawCollateralFromDolomite(uint256 _amount) internal {
-        if (totalAssetBorrowed > 0) revert Events.DebtExists();
-
-        uint256 withdrawAmount = _amount;
-
-        // If amount is 0, withdraw all
-        if (withdrawAmount == 0) {
-            withdrawAmount = totalCollateralDeposited;
-        }
-
-        if (withdrawAmount == 0) revert Events.ZeroAmount();
-        if (withdrawAmount > totalCollateralDeposited)
-            revert Events.InsufficientBalance();
-
-        // Withdraw iBGT from Dolomite
-        DEPOSIT_WITHDRAWAL_ROUTER.withdrawWei(
-            DIBGT_MARKET_ID,
-            MAIN_ACCOUNT,
-            DIBGT_MARKET_ID,
-            withdrawAmount,
-            IDepositWithdrawalRouter.EventFlag.None
-        );
-
-        totalCollateralDeposited -= withdrawAmount;
-
-        emit Events.CollateralWithdrawn(withdrawAmount);
-    }
     /**
      * @notice Claims rewards from the underlying staking protocol
-     * @dev This is the standard getReward function used by many reward vaults
      */
     function claimRewardsFromDolomite()
         external
@@ -715,6 +665,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
     ////////////////////////////////////////////////////////////////////////////
     /////////////////////////// SETTERS FUNCTIONS //////////////////////////////
     ////////////////////////////////////////////////////////////////////////////
+
     function setDolomiteIsolationProxy(address _proxy) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (_proxy == address(0)) revert Events.ZeroAddress();
         dolomiteIsolationProxy = _proxy;
@@ -725,13 +676,14 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
      * @param _to The address to send the ETH/BERA to
      * @param _amount The amount to withdraw (0 = withdraw all)
      */
-    function withdrawETH(address payable _to, uint256 _amount) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function withdrawETH(address payable _to, uint256 _amount) external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
         if (_to == address(0)) revert Events.ZeroAddress();
         uint256 amount = _amount == 0 ? address(this).balance : _amount;
         if (amount == 0) revert Events.ZeroAmount();
         (bool success, ) = _to.call{value: amount}("");
         if (!success) revert Events.TransferFailed();
     }
+
     ////////////////////////////////////////////////////////////////////////////
     /////////////////////////// VIEW FUNCTIONS /////////////////////////////////
     ////////////////////////////////////////////////////////////////////////////
@@ -746,38 +698,13 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         view
         returns (int256 collateralBalance, int256 borrowBalance)
     {
-        // Get iBGT collateral balance
-        address dolomiteOwner = IDolomiteIsolationModeToken(
-            DOLOMITE_MARGIN.getMarketTokenAddress(DIBGT_MARKET_ID)
-        ).getVaultByAccount(address(this));
-        if (dolomiteOwner == address(0)) dolomiteOwner = address(this);
-
-        IDolomiteMargin.Wei memory collateralWei = DOLOMITE_MARGIN
-            .getAccountWei(
-                IDolomiteMargin.AccountInfo({
-                    owner: dolomiteOwner,
-                    number: BORROW_ACCOUNT
-                }),
-                DIBGT_MARKET_ID
-            );
-
-        // Get USDC debt balance
-        IDolomiteMargin.Wei memory borrowWei = DOLOMITE_MARGIN.getAccountWei(
-            IDolomiteMargin.AccountInfo({
-                owner: dolomiteOwner,
-                number: BORROW_ACCOUNT
-            }),
+        return DolomiteLib.getAccountBalances(
+            DOLOMITE_MARGIN,
+            DIBGT_MARKET_ID,
+            BORROW_ACCOUNT,
+            DIBGT_MARKET_ID,
             USDC_MARKET_ID
         );
-
-        // Convert Wei to signed int256
-        collateralBalance = collateralWei.sign
-            ? int256(collateralWei.value)
-            : -int256(collateralWei.value);
-
-        borrowBalance = borrowWei.sign
-            ? int256(borrowWei.value)
-            : -int256(borrowWei.value);
     }
 
     /**
@@ -790,38 +717,13 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         view
         returns (int256 collateralBalance, int256 borrowBalance)
     {
-        // Get iBGT balance
-        address dolomiteOwner = IDolomiteIsolationModeToken(
-            DOLOMITE_MARGIN.getMarketTokenAddress(DIBGT_MARKET_ID)
-        ).getVaultByAccount(address(this));
-        if (dolomiteOwner == address(0)) dolomiteOwner = address(this);
-
-        IDolomiteMargin.Wei memory collateralWei = DOLOMITE_MARGIN
-            .getAccountWei(
-                IDolomiteMargin.AccountInfo({
-                    owner: dolomiteOwner,
-                    number: MAIN_ACCOUNT
-                }),
-                DIBGT_MARKET_ID
-            );
-
-        // Get USDC balance
-        IDolomiteMargin.Wei memory borrowWei = DOLOMITE_MARGIN.getAccountWei(
-            IDolomiteMargin.AccountInfo({
-                owner: dolomiteOwner,
-                number: MAIN_ACCOUNT
-            }),
+        return DolomiteLib.getAccountBalances(
+            DOLOMITE_MARGIN,
+            DIBGT_MARKET_ID,
+            MAIN_ACCOUNT,
+            DIBGT_MARKET_ID,
             USDC_MARKET_ID
         );
-
-        // Convert Wei to signed int256
-        collateralBalance = collateralWei.sign
-            ? int256(collateralWei.value)
-            : -int256(collateralWei.value);
-
-        borrowBalance = borrowWei.sign
-            ? int256(borrowWei.value)
-            : -int256(borrowWei.value);
     }
 
     /**
@@ -863,18 +765,15 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         if (totalCollateralDeposited == 0) return 1e18;
 
         uint256 ibgtPrice = DOLOMITE_MARGIN.getMarketPrice(IBGT_MARKET_ID).value;
-        // Collateral value in USDC (6 decimals)
         uint256 collateralValueUSDC = (totalCollateralDeposited * ibgtPrice) / 1e30;
 
         if (collateralValueUSDC == 0) return 1e18;
 
-        // Leverage = (collateral_usd + borrowed_usd) / collateral_usd (1e18 scale)
         return ((collateralValueUSDC + totalAssetBorrowed) * 1e18) / collateralValueUSDC;
     }
 
     /**
      * @notice Receives ETH from the caller
-     * @dev Increments the total received amount
      */
     receive() external payable {
         totalReceived += msg.value;
@@ -884,8 +783,113 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         totalReceived += msg.value;
     }
 
-    // Une fonction pour récupérer le solde total reçu, juste pour vérification
-    function getTotalReceived() external view returns (uint256) {
-        return totalReceived;
+    ////////////////////////////////////////////////////////////////////////////
+    /////////////////////////// INTERNAL HELPERS ///////////////////////////////
+    ////////////////////////////////////////////////////////////////////////////
+
+    /**
+     * @notice Shared collateral withdrawal logic (eliminates duplication)
+     * @param _amount Amount of iBGT to withdraw (0 = withdraw all)
+     */
+    function _withdrawCollateral(uint256 _amount) internal {
+        // Read actual balance from Dolomite to handle liquidations/interest
+        (int256 actualCollateral, ) = getMainAccountBalanceFromDolomite();
+        uint256 available = actualCollateral > 0 ? uint256(actualCollateral) : 0;
+
+        uint256 withdrawAmount = _amount == 0 ? available : _amount;
+        if (withdrawAmount == 0) revert Events.ZeroAmount();
+        if (withdrawAmount > available) revert Events.InsufficientBalance();
+
+        DEPOSIT_WITHDRAWAL_ROUTER.withdrawWei(
+            DIBGT_MARKET_ID,
+            MAIN_ACCOUNT,
+            DIBGT_MARKET_ID,
+            withdrawAmount,
+            IDepositWithdrawalRouter.EventFlag.None
+        );
+
+        // Sync internal counter with actual Dolomite state
+        totalCollateralDeposited = available - withdrawAmount;
+
+        emit Events.CollateralWithdrawn(withdrawAmount);
     }
+
+    /**
+     * @notice Builds the 2-step trader path for collateral zap (diBGT -> iBGT -> USDC)
+     * @param traderAddress Address of the external liquidity trader
+     * @param tradeData Encoded trade data for the aggregator
+     * @return tradersPath The constructed trader params array
+     */
+    function _buildZapTradersPath(
+        address traderAddress,
+        bytes calldata tradeData
+    ) internal pure returns (IGenericTraderBase.TraderParam[] memory tradersPath) {
+        tradersPath = new IGenericTraderBase.TraderParam[](2);
+
+        // Step 1: Unwrap diBGT to iBGT
+        tradersPath[0] = IGenericTraderBase.TraderParam({
+            traderType: IGenericTraderBase.TraderType.IsolationModeUnwrapper,
+            makerAccountIndex: 0,
+            trader: DIBGT_UNWRAPPER_TRADER,
+            tradeData: bytes("")
+        });
+
+        // Step 2: Swap iBGT to USDC via aggregator
+        tradersPath[1] = IGenericTraderBase.TraderParam({
+            traderType: IGenericTraderBase.TraderType.ExternalLiquidity,
+            makerAccountIndex: 0,
+            trader: traderAddress,
+            tradeData: tradeData
+        });
+    }
+
+    function _isTradeClosed() internal view returns (bool) {
+        Data.TradeCycleStatus status = tradeCycles[currentTradeCycleId].status;
+        return status == Data.TradeCycleStatus.INIT || status == Data.TradeCycleStatus.CLOSED;
+    }
+
+    function _isAllowedSwapToken(address token) internal view returns (bool) {
+        return token == address(assetDeposit) ||
+               token == address(collateralAsset) ||
+               token == address(borrowAsset);
+    }
+
+    ////////////////////////////////////////////////////////////////////////////
+    //////////////////////////// ERC4626 MAX OVERRIDES /////////////////////////
+    ////////////////////////////////////////////////////////////////////////////
+
+    function maxDeposit(address) public view override returns (uint256) {
+        return _isTradeClosed() && !paused() ? type(uint256).max : 0;
+    }
+
+    function maxMint(address) public view override returns (uint256) {
+        return _isTradeClosed() && !paused() ? type(uint256).max : 0;
+    }
+
+    function maxWithdraw(address owner) public view override returns (uint256) {
+        return _isTradeClosed() && !paused() ? super.maxWithdraw(owner) : 0;
+    }
+
+    function maxRedeem(address owner) public view override returns (uint256) {
+        return _isTradeClosed() && !paused() ? super.maxRedeem(owner) : 0;
+    }
+
+    ////////////////////////////////////////////////////////////////////////////
+    //////////////////////////// ADMIN SETTERS /////////////////////////////////
+    ////////////////////////////////////////////////////////////////////////////
+
+    function setAllowedTrader(address _trader, bool _allowed) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (_trader == address(0)) revert Events.ZeroAddress();
+        allowedTraders[_trader] = _allowed;
+    }
+
+    ////////////////////////////////////////////////////////////////////////////
+    //////////////////////////// STORAGE ///////////////////////////////////////
+    ////////////////////////////////////////////////////////////////////////////
+
+    /// @notice Whitelisted trader addresses for Dolomite zap operations
+    mapping(address => bool) public allowedTraders;
+
+    /// @dev Reserved storage gap for future DiracHoneyPotV1 upgrades
+    uint256[49] private __gap_v1;
 }
