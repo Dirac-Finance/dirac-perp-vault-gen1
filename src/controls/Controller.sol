@@ -31,7 +31,7 @@ contract Controller is
     address public ivault; // Orderly vault
     mapping(address => uint256) public userDeposits;
     uint256 public totalUsers;
-    mapping(uint256 => Data.TradeCycle) public tradeCycles;
+    mapping(uint256 => Data.TradeCycle) internal _tradeCycles;
     uint256 public currentTradeCycleId;
     uint256 public totalTVL;
 
@@ -58,8 +58,14 @@ contract Controller is
     /// @notice Whether a borrow position is currently open on Dolomite
     bool public isBorrowPositionOpen;
 
+    /// @notice Reward token received from Dolomite staking
+    IERC20 public rewardToken;
+
+    /// @notice Accumulated Orderly losses (deposited - withdrawn)
+    uint256 public accumulatedOrderlyPerte;
+
     /// @dev Reserved storage gap for future Controller upgrades
-    uint256[50] private __gap;
+    uint256[48] private __gap;
 
     // ============ Dolomite Constants ============
     /// @notice Main vault account
@@ -142,6 +148,11 @@ contract Controller is
         emit Events.InterestBufferUpdated(_bps);
     }
 
+    function setRewardToken(address _token) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (_token == address(0)) revert Events.ZeroAddress();
+        rewardToken = IERC20(_token);
+    }
+
     function setTotalAssetsInOrderly(uint256 _amount) external onlyRole(OPERATOR_ROLE) {
         uint256 oldAmount = totalAssetsInOrderly;
         totalAssetsInOrderly = _amount;
@@ -153,7 +164,7 @@ contract Controller is
      * @param status The required trade cycle status for the operation.
      */
     modifier onlyTradeCycle(Data.TradeCycleStatus status) {
-        if (tradeCycles[currentTradeCycleId].status != status) {
+        if (_tradeCycles[currentTradeCycleId].status != status) {
             revert Events.OperationFailed();
         }
         _;
@@ -164,14 +175,13 @@ contract Controller is
      * @dev Ensures that the trade cycle is either in INIT or CLOSED status.
      */
     modifier whenTradeClosed() {
-        Data.TradeCycle memory tradeCycle = tradeCycles[currentTradeCycleId];
+        Data.TradeCycleStatus status = _tradeCycles[currentTradeCycleId].status;
         if (
-            tradeCycle.status != Data.TradeCycleStatus.INIT &&
-            tradeCycle.status != Data.TradeCycleStatus.CLOSED
+            status != Data.TradeCycleStatus.INIT &&
+            status != Data.TradeCycleStatus.CLOSED
         ) {
             revert Events.OperationFailed();
         }
-
         _;
     }
 
@@ -184,12 +194,12 @@ contract Controller is
         onlyRole(DEFAULT_ADMIN_ROLE)
         whenNotPaused
     {
-        Data.TradeCycleStatus currentStatus = tradeCycles[currentTradeCycleId].status;
+        Data.TradeCycleStatus currentStatus = _tradeCycles[currentTradeCycleId].status;
         if (currentStatus != Data.TradeCycleStatus.INIT && currentStatus != Data.TradeCycleStatus.CLOSED) {
             revert Events.CycleNotClosed();
         }
         currentTradeCycleId = 0;
-        Data.TradeCycle storage tradeCycle = tradeCycles[currentTradeCycleId];
+        Data.TradeCycle storage tradeCycle = _tradeCycles[currentTradeCycleId];
         tradeCycle.status = Data.TradeCycleStatus.INIT;
         emit Events.TradeCycleInit(currentTradeCycleId);
     }
@@ -204,7 +214,7 @@ contract Controller is
     ) external onlyRole(DEFAULT_ADMIN_ROLE) whenTradeClosed whenNotPaused {
         if (_duration < DiracConstants.MIN_TRADE_CYCLE_DURATION) revert Events.OperationFailed();
         currentTradeCycleId = currentTradeCycleId + 1;
-        Data.TradeCycle storage tradeCycle = tradeCycles[currentTradeCycleId];
+        Data.TradeCycle storage tradeCycle = _tradeCycles[currentTradeCycleId];
         tradeCycle.AmountAvailable = assetDeposit.balanceOf(address(this));
         tradeCycle.status = Data.TradeCycleStatus.OPEN;
         tradeCycle.startedAt = uint40(block.timestamp);
@@ -226,7 +236,7 @@ contract Controller is
     function updateTradeCycleDuration(
         uint40 _newTradeCycleEndDate
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        Data.TradeCycle storage tradeCycle = tradeCycles[currentTradeCycleId];
+        Data.TradeCycle storage tradeCycle = _tradeCycles[currentTradeCycleId];
         if (uint40(block.timestamp) > _newTradeCycleEndDate) {
             revert Events.InvalidEndDate();
         }
@@ -244,7 +254,7 @@ contract Controller is
         onlyTradeCycle(Data.TradeCycleStatus.OPEN)
         whenNotPaused
     {
-        Data.TradeCycle storage tradeCycle = tradeCycles[currentTradeCycleId];
+        Data.TradeCycle storage tradeCycle = _tradeCycles[currentTradeCycleId];
         tradeCycle.status = Data.TradeCycleStatus.PENDING;
 
         emit Events.TradeCyclePendingEnd(currentTradeCycleId);
@@ -261,9 +271,34 @@ contract Controller is
         onlyTradeCycle(Data.TradeCycleStatus.PENDING)
         whenNotPaused
     {
-        Data.TradeCycle storage tradeCycle = tradeCycles[currentTradeCycleId];
+        Data.TradeCycle storage tradeCycle = _tradeCycles[currentTradeCycleId];
         tradeCycle.status = Data.TradeCycleStatus.CLOSED;
         tradeCycle.endedAt = uint40(block.timestamp);
         emit Events.TradeCycleEnded(currentTradeCycleId, tradeCycle.endedAt);
+    }
+
+    // ============ View Functions ============
+
+    function tradeCycles(uint256 _cycleId) external view returns (Data.TradeCycle memory) {
+        return _tradeCycles[_cycleId];
+    }
+
+    function getCyclePositions(uint256 _cycleId) external view returns (Data.Position[] memory) {
+        return _tradeCycles[_cycleId].positions;
+    }
+
+    function getCyclePositionCount(uint256 _cycleId) external view returns (uint256) {
+        return _tradeCycles[_cycleId].positions.length;
+    }
+
+    // ============ Internal Helpers ============
+
+    function _recordPosition(Data.OperationType _type, uint256 _amount) internal {
+        _tradeCycles[currentTradeCycleId].positions.push(Data.Position({
+            operationType: _type,
+            timestamp: block.timestamp,
+            amount: _amount
+        }));
+        emit Events.PositionRecorded(currentTradeCycleId, uint8(_type), _amount);
     }
 }
