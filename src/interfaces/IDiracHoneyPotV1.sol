@@ -3,7 +3,7 @@ pragma solidity ^0.8.10;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
-import {IVault, VaultTypes} from "./IOrderly.sol";
+import {VaultTypes} from "./IOrderly.sol";
 import {IKXRouter} from "./IKXRouter.sol";
 import {Data} from "../data/Data.sol";
 
@@ -13,49 +13,6 @@ import {Data} from "../data/Data.sol";
  * @dev Combines ERC4626 vault with leveraged trading on Dolomite and Orderly
  */
 interface IDiracHoneyPotV1 is IERC4626 {
-    // ============================================
-    // Events
-    // ============================================
-
-    event DelegateSignerSet(
-        bytes32 indexed brokerHash,
-        address indexed delegateSigner
-    );
-    event TradeCycleStarted(
-        uint256 indexed tradeCycleId,
-        uint256 honeyDeposit,
-        uint256 startedAt,
-        uint256 expiresAt
-    );
-    event TradeCyclePendingEnd(uint256 indexed tradeCycleId);
-    event TradeCycleInit(uint256 indexed tradeCycleId);
-    event TradeCycleEnded(uint256 indexed tradeCycleId, uint256 endedAt);
-    event Deposit(uint256 indexed tradeCycleId, uint256 amount);
-    event CollateralSupplied(uint256 amount);
-    event AssetBorrowed(uint256 amount);
-    event DebtRepaid(uint256 amount);
-    event CollateralWithdrawn(uint256 amount);
-    event ContractFunded(uint256 amount);
-    event ContractWithdrawn(uint256 amount);
-    event ClaimedRewards();
-    event OperatorsSet(address[] operators, bool[] trusted);
-    event BorrowPositionOpened(uint256 collateralAmount, uint256 borrowAmount);
-
-    // ============================================
-    // Errors
-    // ============================================
-
-    error InsufficientFunds();
-    error OperationFailed();
-    error TradeNotMatured();
-    error UserExceedMaxDepositAmount();
-    error UserNotWhitelisted();
-    error ZeroAddress();
-    error ZeroAmount();
-    error Unauthorized();
-    error InsufficientBalance();
-    error TransferFailed();
-    error DebtExists();
 
     // ============================================
     // Initialization
@@ -185,12 +142,6 @@ interface IDiracHoneyPotV1 is IERC4626 {
     // ============================================
 
     /**
-     * @notice Sets operators for Dolomite
-     * @dev Only callable by OPERATOR_ROLE
-     */
-    function setOperators() external;
-
-    /**
      * @notice Supply iBGT to Dolomite as collateral
      * @dev Only callable by OPERATOR_ROLE during OPEN trade cycle
      * @param _amount Amount of iBGT to supply
@@ -249,6 +200,26 @@ interface IDiracHoneyPotV1 is IERC4626 {
      * @param _amount USDC amount in Orderly
      */
     function setTotalAssetsInOrderly(uint256 _amount) external;
+
+    /**
+     * @notice Sets the Dolomite isolation mode proxy address
+     * @param _proxy The proxy address
+     */
+    function setDolomiteIsolationProxy(address _proxy) external;
+
+    /**
+     * @notice Withdraw native ETH/BERA from the vault
+     * @param _to The address to send the ETH/BERA to
+     * @param _amount The amount to withdraw (0 = withdraw all)
+     */
+    function withdrawETH(address payable _to, uint256 _amount) external;
+
+    /**
+     * @notice Whitelist or remove a trader address for Dolomite zap operations
+     * @param _trader The trader address
+     * @param _allowed Whether the trader is allowed
+     */
+    function setAllowedTrader(address _trader, bool _allowed) external;
 
     // ============================================
     // Trade Cycle Control Functions
@@ -323,12 +294,6 @@ interface IDiracHoneyPotV1 is IERC4626 {
      */
     function getLeverageRatio() external view returns (uint256);
 
-    /**
-     * @notice Get total BERA received (gas refunds)
-     * @return Total BERA received
-     */
-    function getTotalReceived() external view returns (uint256);
-
     // ============================================
     // View Functions - State Variables
     // ============================================
@@ -384,6 +349,11 @@ interface IDiracHoneyPotV1 is IERC4626 {
     function totalTVL() external view returns (uint256);
 
     /**
+     * @notice Whether a trader address is whitelisted for zap operations
+     */
+    function allowedTraders(address trader) external view returns (bool);
+
+    /**
      * @notice Orderly vault address
      */
     function ivault() external view returns (address);
@@ -392,16 +362,6 @@ interface IDiracHoneyPotV1 is IERC4626 {
      * @notice Deposit asset token
      */
     function assetDeposit() external view returns (IERC20);
-
-    /**
-     * @notice Max user deposit limit
-     */
-    function maxUserDeposit() external view returns (uint256);
-
-    /**
-     * @notice Whitelist status of users
-     */
-    function whitelisted(address user) external view returns (bool);
 
     /**
      * @notice Trade cycle information
@@ -428,8 +388,6 @@ interface IDiracHoneyPotV1 is IERC4626 {
     function USDC_MARKET_ID() external view returns (uint256);
 
     function OPERATOR_ROLE() external view returns (bytes32);
-
-    function MANAGER_ROLE() external view returns (bytes32);
 
     function DEFAULT_ADMIN_ROLE() external view returns (bytes32);
 }
