@@ -1,0 +1,53 @@
+{
+  "transactions": [
+    {
+      "hash": "0x1058b2e4e426ca7b23ecbf388ce361d0a87a5e6d16bfaa01642208a352b41ba0",
+      "transactionType": "CALL",
+      "contractName": null,
+      "contractAddress": "0x18911ea60b532888b9f9cfe8f65b61c051f3d0b2",
+      "function": "upgradeToAndCall(address,bytes)",
+      "arguments": [
+        "0x1642584e29f4fd794ADC93D37c9565cdA68913E8",
+        "0x"
+      ],
+      "transaction": {
+        "from": "0x0abd4e52e8f7e2c936c495002ea91393b1d7f573",
+        "to": "0x18911ea60b532888b9f9cfe8f65b61c051f3d0b2",
+        "gas": "0xa1bb",
+        "value": "0x0",
+        "input": "0x4f1ef2860000000000000000000000001642584e29f4fd794adc93d37c9565cda68913e800000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000000",
+        "nonce": "0x24",
+        "chainId": "0x138de"
+      },
+      "additionalContracts": [],
+      "isFixedGasLimit": false
+    }
+  ],
+  "receipts": [
+    {
+      "status": "0x1",
+      "cumulativeGasUsed": "0x56703",
+      "logs": [],
+      "logsBloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "type": "0x2",
+      "transactionHash": "0x1058b2e4e426ca7b23ecbf388ce361d0a87a5e6d16bfaa01642208a352b41ba0",
+      "transactionIndex": "0x3",
+      "blockHash": "0xfa3d3c0062611c5840da70e481cd67744d8009807fce12fce1ea99dd440de60d",
+      "blockNumber": "0x11798df",
+      "gasUsed": "0x7518",
+      "effectiveGasPrice": "0xa1",
+      "from": "0x0abd4e52e8f7e2c936c495002ea91393b1d7f573",
+      "to": "0x18911ea60b532888b9f9cfe8f65b61c051f3d0b2",
+      "contractAddress": null
+    }
+  ],
+  "libraries": [
+    "src/libraries/DolomiteLib.sol:DolomiteLib:0x2d4507003Ec7fCB2Bb8CC8f81E61740e249d417A",
+    "src/libraries/SwapLib.sol:SwapLib:0xBDfa234cD3e53E0c1e898D5C26de3a5f5e559e49"
+  ],
+  "pending": [],
+  "returns": {},
+  "timestamp": 1773662077228,
+  "chain": 80094,
+  "commit": "ef4d092"
+}

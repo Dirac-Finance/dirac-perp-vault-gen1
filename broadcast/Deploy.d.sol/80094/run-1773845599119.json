@@ -1,0 +1,86 @@
+{
+  "transactions": [
+    {
+      "hash": "0x57aeb7481a1ea33d5ed8ac2ac011233043941979fd5b5baaba77759a7a20b627",
+      "transactionType": "CALL",
+      "contractName": null,
+      "contractAddress": "0x5f1b421f0aa32855bfa19b1ebc295f727d66ec12",
+      "function": "delegateSigner((bytes32,address))",
+      "arguments": [
+        "(0x5aa12dac1fad02da199134ef2505a9fd3d9b97ae7fa46c8298e621eda349a115, 0xAA6cd52ea7f88bE71e3EFe6321E76f6BfA1875A4)"
+      ],
+      "transaction": {
+        "from": "0x0abd4e52e8f7e2c936c495002ea91393b1d7f573",
+        "to": "0x5f1b421f0aa32855bfa19b1ebc295f727d66ec12",
+        "gas": "0x132ec",
+        "value": "0x0",
+        "input": "0x2df4869b5aa12dac1fad02da199134ef2505a9fd3d9b97ae7fa46c8298e621eda349a115000000000000000000000000aa6cd52ea7f88be71e3efe6321e76f6bfa1875a4",
+        "nonce": "0x37",
+        "chainId": "0x138de"
+      },
+      "additionalContracts": [],
+      "isFixedGasLimit": false
+    }
+  ],
+  "receipts": [
+    {
+      "status": "0x1",
+      "cumulativeGasUsed": "0x1408f1d",
+      "logs": [
+        {
+          "address": "0x816f722424b49cf1275cc86da9840fbd5a6167e9",
+          "topics": [
+            "0x1e236eed9d7e9ca81e25a438791ca7f69cf43cdcc537a0fd4f74f0697da0460b",
+            "0x0000000000000000000000005f1b421f0aa32855bfa19b1ebc295f727d66ec12",
+            "0x5aa12dac1fad02da199134ef2505a9fd3d9b97ae7fa46c8298e621eda349a115",
+            "0x000000000000000000000000aa6cd52ea7f88be71e3efe6321e76f6bfa1875a4"
+          ],
+          "data": "0x00000000000000000000000000000000000000000000000000000000000138de000000000000000000000000000000000000000000000000000000000118ff52",
+          "blockHash": "0xfe0eb2612821ca54e59ae7a4d34db0cd3f917f817f2aaf913773e76a34882cac",
+          "blockNumber": "0x118ff52",
+          "blockTimestamp": "0x69babc60",
+          "transactionHash": "0x57aeb7481a1ea33d5ed8ac2ac011233043941979fd5b5baaba77759a7a20b627",
+          "transactionIndex": "0x36",
+          "logIndex": "0x132",
+          "removed": false
+        },
+        {
+          "address": "0x5f1b421f0aa32855bfa19b1ebc295f727d66ec12",
+          "topics": [
+            "0xe8087ba816c917edc109f8636e08ec703ec635bdb405e5c46ff28b158940b4e3",
+            "0x5aa12dac1fad02da199134ef2505a9fd3d9b97ae7fa46c8298e621eda349a115",
+            "0x000000000000000000000000aa6cd52ea7f88be71e3efe6321e76f6bfa1875a4"
+          ],
+          "data": "0x",
+          "blockHash": "0xfe0eb2612821ca54e59ae7a4d34db0cd3f917f817f2aaf913773e76a34882cac",
+          "blockNumber": "0x118ff52",
+          "blockTimestamp": "0x69babc60",
+          "transactionHash": "0x57aeb7481a1ea33d5ed8ac2ac011233043941979fd5b5baaba77759a7a20b627",
+          "transactionIndex": "0x36",
+          "logIndex": "0x133",
+          "removed": false
+        }
+      ],
+      "logsBloom": "0x00000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000002004400000000000000000000000000000000008001000000000000000000400000000000000000000000000000000020000000000000000000000000000000000000000040000000000000001000000000000000800000000000000400000000000000000000000000000000000000000000000000000000000000000000000000400080000000200000000000000100080000000000400000000010000000000000000000000000000000000010000000",
+      "type": "0x2",
+      "transactionHash": "0x57aeb7481a1ea33d5ed8ac2ac011233043941979fd5b5baaba77759a7a20b627",
+      "transactionIndex": "0x36",
+      "blockHash": "0xfe0eb2612821ca54e59ae7a4d34db0cd3f917f817f2aaf913773e76a34882cac",
+      "blockNumber": "0x118ff52",
+      "gasUsed": "0xde35",
+      "effectiveGasPrice": "0xb9ef",
+      "from": "0x0abd4e52e8f7e2c936c495002ea91393b1d7f573",
+      "to": "0x5f1b421f0aa32855bfa19b1ebc295f727d66ec12",
+      "contractAddress": null
+    }
+  ],
+  "libraries": [
+    "src/libraries/DolomiteLib.sol:DolomiteLib:0x2d4507003Ec7fCB2Bb8CC8f81E61740e249d417A",
+    "src/libraries/SwapLib.sol:SwapLib:0xBDfa234cD3e53E0c1e898D5C26de3a5f5e559e49"
+  ],
+  "pending": [],
+  "returns": {},
+  "timestamp": 1773845599119,
+  "chain": 80094,
+  "commit": "ef4d092"
+}

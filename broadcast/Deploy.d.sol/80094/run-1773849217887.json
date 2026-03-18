@@ -1,0 +1,52 @@
+{
+  "transactions": [
+    {
+      "hash": "0xddd937979db95c86aa3b24c12b1f824f3c6b52b43d49719326d29150f7f6f220",
+      "transactionType": "CALL",
+      "contractName": null,
+      "contractAddress": "0x5f1b421f0aa32855bfa19b1ebc295f727d66ec12",
+      "function": "setDolomiteIsolationProxy(address)",
+      "arguments": [
+        "0x53C1AC6226c780807bcEDcb12bb38fB93892417d"
+      ],
+      "transaction": {
+        "from": "0x0abd4e52e8f7e2c936c495002ea91393b1d7f573",
+        "to": "0x5f1b421f0aa32855bfa19b1ebc295f727d66ec12",
+        "gas": "0x124eb",
+        "value": "0x0",
+        "input": "0x03c1154500000000000000000000000053c1ac6226c780807bcedcb12bb38fb93892417d",
+        "nonce": "0x3b",
+        "chainId": "0x138de"
+      },
+      "additionalContracts": [],
+      "isFixedGasLimit": false
+    }
+  ],
+  "receipts": [
+    {
+      "status": "0x1",
+      "cumulativeGasUsed": "0x1564c5",
+      "logs": [],
+      "logsBloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "type": "0x2",
+      "transactionHash": "0xddd937979db95c86aa3b24c12b1f824f3c6b52b43d49719326d29150f7f6f220",
+      "transactionIndex": "0x6",
+      "blockHash": "0x6722516d4b979eef1cfae31596a653834dada81af374fb15e4a15424bec32b8f",
+      "blockNumber": "0x1190663",
+      "gasUsed": "0xc84a",
+      "effectiveGasPrice": "0xc384",
+      "from": "0x0abd4e52e8f7e2c936c495002ea91393b1d7f573",
+      "to": "0x5f1b421f0aa32855bfa19b1ebc295f727d66ec12",
+      "contractAddress": null
+    }
+  ],
+  "libraries": [
+    "src/libraries/DolomiteLib.sol:DolomiteLib:0x2d4507003Ec7fCB2Bb8CC8f81E61740e249d417A",
+    "src/libraries/SwapLib.sol:SwapLib:0xBDfa234cD3e53E0c1e898D5C26de3a5f5e559e49"
+  ],
+  "pending": [],
+  "returns": {},
+  "timestamp": 1773849217887,
+  "chain": 80094,
+  "commit": "ef4d092"
+}
