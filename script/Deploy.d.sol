@@ -12,7 +12,15 @@ import { Upgrades } from "openzeppelin-foundry-upgrades/Upgrades.sol";
 import { Options } from "openzeppelin-foundry-upgrades/Options.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {DiracHoneyPotV1} from "../src/contracts/DiracHoneyPotV1.sol";
+import {DiracUp} from "../src/contracts/DiracUp.sol";
 
+import {IDolomiteMargin} from "../src/interfaces/IDolomite.sol";
+import {Data} from "../src/data/Data.sol";
+import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
+
+interface IUUPSProxy {
+    function upgradeToAndCall(address newImplementation, bytes memory data) external payable;
+}
 
 contract DeployDirac is Script{
 
@@ -30,11 +38,16 @@ contract DeployDirac is Script{
     function run() public {
         //deploy(); // 0x153C9c329C2a2AEc9935c97A7AeFE6763eA5aF79
 
-        address vault =  0xA5daA3c24B8e04A97f7981a952a97Fa40a32f9Ce;
-        //address vault =  0x6Fd044954F915Aa18C1e80dF7b4f1948D51Fe0b1;
-        //initialisation(vault);
-        //deposit(vault, 500000, 0xC9104F69637C03D2646bF8225fcBb796C148D543, 0x549943e04f40284185054145c6E4e9568C1D3241);
-        setAllowedTrader(vault, 0xFd88aD4849BA0F729D6fF4bC27Ff948Ab1Ac3dE7, true);
+        //address vault =  0x18911Ea60B532888b9F9cfe8F65b61C051f3D0b2;
+        address vault = 0x5F1b421f0aa32855bfA19B1ebC295F727D66ec12; 
+
+        //revertUpgrade(vault, 0x1642584e29f4fd794ADC93D37c9565cdA68913E8);
+        // Step 1: Withdraw collateral from main account
+        //withdrawCollateralFromDolomite(vault, 0);
+        //getAllowedTraders(vault);
+        //setAllowedTrader(vault, 0xFd88aD4849BA0F729D6fF4bC27Ff948Ab1Ac3dE7, true);
+        //startTradeCycle(vault, 100 days);
+        //upgrade(vault);
         /*
         bytes memory data_ =  hex"73fc4457000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000003f1037a01a0eb109d3935ea00b90b6ebe56e4606a1cdacf0b98549943e04f40284185054145c6e4e9568c1d3241ac03caba51e17c86c921e1f6cbfbdc91f8bb2e6be000d4c000d9f800e2e800e4a6166863f7388040bff91632e947937cdf71f123ca41bdd62513ddbffc5699cf5646fc5f7083f432e48a2f1288adddeaccd9931d8c159a60852ff1217fd9a3341c0000e069a07cc4c00b0e7366092771c3f800e807a120060300e3128acb08f80100000000000000000000000000000000000000000000000000000001000276a400000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000014549943e04f40284185054145c6e4e9568c1d32410000000000000000000000000100eb060300ef0300e30400f10080b16ffd445d3c785476f87017b79423ec9057406b00070a000000000000000000000000000000000000000000000000000000000000030194050020000000000000000000000000fffd8963efd1fc6a506488495d951d5263988d2500000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000014fcbd14dc51f0a4d49d5e53c2e0950e0bc26d0dce0000000000000000000000000100eb0603008a0500400401bb0080901c19842e400c6a0c214dc0960f84fcfd4ee3d003019405006000000000000000000000000000000000000000000000000000000001000276a400000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000001469696969696969696969696969696969696969690000000000000000000000000100eb060300ef0500a0040264008005f8c238d14ecebd26b0c24e0e968f5cfbdc00a40301940500e0020070000206070706000000000000000000000000000000000000000000000000000000c00b2b0a8b44b8a6a103031005012003033100020a0b0000000000000000000000000000000000000000000000000000000000030343050140030331eda49bce2f38d284f839be1f4f2e23e6c7cc7dbd02007002036d05016000050607080700000000000000000000000000000000000000000000000000000003038a05014003033105012002007002004805018002000000e700eb000000004001710180018007002001b501bb0000000040023b024a024a070020025e0264000000004002e402f302f30700200307030d0000060020030d03100000080020033a034300000700200364036d00000300000381038a000008002003ab03b7000003000003b703c00000000000000000000000000000000000";
         IKXRouter.SwapData memory swapData = IKXRouter.SwapData({
@@ -121,6 +134,28 @@ contract DeployDirac is Script{
         //withdrawCollateralFromDolomite(vault,36 ether);
         //withdraw(vault, 22000000);
 
+        //TODO: replace tradeData with actual encoded swap route from aggregator API (Odos/Paraswap)
+        bytes memory tradeData_ = hex"549943e04f40284185054145c6E4e9568C1D32410000000000000000000000000000000000000000000000000000000000000001297b4c0000000000000000000000000000000000000000000000000000000000d705800000000000000000000000000000000000000000000000000000000001297b4c01ac03CABA51e17c86c921E1f6CBFBdC91F8BB2E6b01ffff01b186949793248abf961ee8cff59c6a0dd314fbbc0127F66bA3fDa600239F48526Bb26A1F8D5700ccf70001D77552D3849ab4D8C3b189A9582d0ba4C1F4f91201ffff01df1c7b8ab2c4fa455a641153c1b02a151840a6430027F66bA3fDa600239F48526Bb26A1F8D5700ccf700019b6761bf2397Bb5a6624a856cC84A3A14Dcd3fe501ffff01fcb24b3b7e87e3810b150d25d5964c566d9a2b6f0027F66bA3fDa600239F48526Bb26A1F8D5700ccf70001696969696969696969696969696969696969696901ffff014866dd95a3bc4eb40dd1b659489e3410dae3287f0027F66bA3fDa600239F48526Bb26A1F8D5700ccf700";
+        uint256 zapAmountiBGT_ = 32818652466576012293; // 0 = zap all collateral
+        uint256 minUSDCOut_ = 19105840; // TODO: set slippage protection
+        address traderAddress_ = 0xFd88aD4849BA0F729D6fF4bC27Ff948Ab1Ac3dE7;
+
+        repayDebtWithCollateral(vault, zapAmountiBGT_, minUSDCOut_, tradeData_, traderAddress_);
+
+        //requestToEndTradeCycle(vault);
+        //endTradeCycle(vault);
+        //withdraw(vault, 13000000);
+        //startTradeCycle(vault, 100 days);
+        //upgrade(vault);
+
+        //deploy();
+        //addOperator(vault, 0x22F739E78BC67A5dc3222e97b7f01062e3e5869f);
+
+        //initialisation(vault);
+        //deposit(vault, 20000000, 0xC9104F69637C03D2646bF8225fcBb796C148D543, address(_assetDeposit));
+        //setAllowedTrader(vault, 0xFd88aD4849BA0F729D6fF4bC27Ff948Ab1Ac3dE7, true);
+        //setDolomiteIsolationProxy(vault, 0x53C1AC6226c780807bcEDcb12bb38fB93892417d);
+
     }
 
 
@@ -153,8 +188,8 @@ contract DeployDirac is Script{
         vm.stopBroadcast();
     }
 
-    function getVault(address vault) internal pure returns (DiracHoneyPotV1) {
-        return DiracHoneyPotV1(payable(vault));
+    function getVault(address vault) internal pure returns (DiracUp) {
+        return DiracUp(payable(vault));
     }
 
     function upgrade(address proxyAddress) public {
@@ -166,12 +201,24 @@ contract DeployDirac is Script{
 
         Upgrades.upgradeProxy(
             proxyAddress,
-            "DiracHoneyPotV1.sol",
+            "DiracUp.sol",
             "",
             opts
         );
         vm.stopBroadcast();
     }
+    function revertUpgrade(address proxyAddress, address oldImplementation) public {
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+
+        // Call upgradeToAndCall via UUPS interface on the proxy
+        IUUPSProxy(proxyAddress).upgradeToAndCall(oldImplementation, "");
+
+        vm.stopBroadcast();
+        console.log("Reverted to old implementation:");
+        console.logAddress(oldImplementation);
+    }
+
     function transferOwnership(address vault, address newOwner) public {
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         vm.startBroadcast(deployerPrivateKey);
@@ -318,6 +365,13 @@ contract DeployDirac is Script{
         vm.stopBroadcast();
     }
 
+    function setRewardToken(address vault, address token) public {
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+        getVault(vault).setRewardToken(token);
+        vm.stopBroadcast();
+    }
+
     function setAllowedTrader(address vault, address trader, bool allowed) public {
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         vm.startBroadcast(deployerPrivateKey);
@@ -325,15 +379,335 @@ contract DeployDirac is Script{
         vm.stopBroadcast();
     }
 
+    function repayDebtWithCollateral(
+        address vault,
+        uint256 zapAmountiBGT,
+        uint256 minUSDCOut,
+        bytes memory tradeData,
+        address traderAddress
+    ) public {
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+        getVault(vault).repayDebtWithCollateral(zapAmountiBGT, minUSDCOut, tradeData, traderAddress);
+        vm.stopBroadcast();
+    }
+
+    function readAllVariables(address vault) public {
+        DiracUp v = getVault(vault);
+
+        console.log("============================================");
+        console.log("=== ALL STATE VARIABLES ON-CHAIN ===");
+        console.log("============================================");
+
+        // === ERC20/ERC4626 ===
+        console.log("\n--- ERC20 / ERC4626 ---");
+        console.log("name:", v.name());
+        console.log("symbol:", v.symbol());
+        console.log("decimals:", v.decimals());
+        console.log("totalSupply:", v.totalSupply());
+        console.log("totalAssets:", v.totalAssets());
+        console.log("asset (underlying):");
+        console.logAddress(v.asset());
+
+        // === Core State (Controller) ===
+        console.log("\n--- Core State ---");
+        console.log("assetDeposit:");
+        console.logAddress(address(v.assetDeposit()));
+        console.log("ivault:");
+        console.logAddress(v.ivault());
+        console.log("totalUsers:", v.totalUsers());
+        console.log("currentTradeCycleId:", v.currentTradeCycleId());
+        console.log("totalTVL:", v.totalTVL());
+        console.log("paused:", v.paused());
+
+        // === Dolomite State ===
+        console.log("\n--- Dolomite State ---");
+        console.log("collateralAsset (iBGT):");
+        console.logAddress(address(v.collateralAsset()));
+        console.log("borrowAsset (USDC):");
+        console.logAddress(address(v.borrowAsset()));
+        console.log("totalCollateralDeposited:", v.totalCollateralDeposited());
+        console.log("totalAssetBorrowed:", v.totalAssetBorrowed());
+        console.log("dolomiteIsolationProxy:");
+        console.logAddress(v.dolomiteIsolationProxy());
+        console.log("interestBufferBps:", v.interestBufferBps());
+        console.log("isBorrowPositionOpen:", v.isBorrowPositionOpen());
+
+        // === Orderly State ===
+        console.log("\n--- Orderly State ---");
+        console.log("totalAssetsInOrderly:", v.totalAssetsInOrderly());
+        console.log("accumulatedOrderlyPerte:", v.accumulatedOrderlyPerte());
+
+        // === Misc ===
+        console.log("\n--- Misc ---");
+        console.log("totalReceived (BERA):", v.totalReceived());
+        console.log("rewardToken:");
+        console.logAddress(address(v.rewardToken()));
+
+        // === Dolomite Live Balances ===
+        console.log("\n--- Dolomite Live Balances ---");
+        (int256 mainCol, int256 mainUSDC) = v.getMainAccountBalanceFromDolomite();
+        console.log("Main Account - diBGT:");
+        console.logInt(mainCol);
+        console.log("Main Account - USDC:");
+        console.logInt(mainUSDC);
+
+        (int256 debtCol, int256 debtUSDC) = v.getDebtAccountBalanceFromDolomite();
+        console.log("Debt Account - diBGT:");
+        console.logInt(debtCol);
+        console.log("Debt Account - USDC:");
+        console.logInt(debtUSDC);
+
+        // === Contract Token Balances ===
+        console.log("\n--- Contract Token Balances ---");
+        (uint256 iBGTBal, uint256 usdcBal, uint256 depositBal) = v.getContractBalances();
+        console.log("iBGT balance:", iBGTBal);
+        console.log("USDC balance:", usdcBal);
+        console.log("Deposit asset balance:", depositBal);
+        console.log("BERA balance:", address(vault).balance);
+
+        // === Roles ===
+        console.log("\n--- Roles ---");
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        address deployer = vm.addr(deployerPrivateKey);
+        console.log("Deployer:");
+        console.logAddress(deployer);
+        console.log("isAdmin:", v.hasRole(0x00, deployer));
+        console.log("isOperator:", v.hasRole(keccak256("OPERATOR_ROLE"), deployer));
+
+        // === Trade Cycle Info ===
+        console.log("\n--- Current Trade Cycle ---");
+        uint256 cycleId = v.currentTradeCycleId();
+        (bool ok, bytes memory data) = vault.staticcall(abi.encodeWithSignature("tradeCycles(uint256)", cycleId));
+        if (ok && data.length >= 32) {
+            uint8 status = uint8(uint256(bytes32(data)));
+            console.log("Cycle status (0=INIT,1=OPEN,2=PENDING,3=CLOSED):", status);
+        }
+
+        // === Allowed Traders ===
+        console.log("\n--- Allowed Traders ---");
+        console.log("0xFd88aD4849BA0F729D6fF4bC27Ff948Ab1Ac3dE7:", v.allowedTraders(0xFd88aD4849BA0F729D6fF4bC27Ff948Ab1Ac3dE7));
+
+        // === Expected Values (local) ===
+        console.log("\n============================================");
+        console.log("=== EXPECTED VALUES (LOCAL) ===");
+        console.log("============================================");
+        console.log("ivault expected: 0x816f722424B49Cf1275cc86DA9840Fbd5a6167e9");
+        console.log("assetDeposit expected: 0x549943e04f40284185054145c6E4e9568C1D3241");
+        console.log("collateralAsset expected: 0xac03CABA51e17c86c921E1f6CBFBdC91F8BB2E6b");
+        console.log("borrowAsset expected: 0x549943e04f40284185054145c6E4e9568C1D3241");
+        console.log("dolomiteIsolationProxy expected: see isolate/isonlate2 in script");
+        console.log("interestBufferBps expected: 500");
+        console.log("============================================");
+    }
+
+    function borrowHalfCollateral(address vault) public {
+        IDolomiteMargin dolomite = IDolomiteMargin(0x003Ca23Fd5F0ca87D01F6eC6CD14A8AE60c2b97D);
+
+        // Get collateral amount
+        (int256 collateral, ) = getVault(vault).getMainAccountBalanceFromDolomite();
+        if (collateral <= 0) {
+            console.log("No collateral to borrow against");
+            return;
+        }
+
+        // Get prices: diBGT (marketId 38) and USDC (marketId 2)
+        // MonetaryPrice.value = USD price in (36 - tokenDecimals) precision
+        // diBGT: 18 decimals -> price in 1e18
+        // USDC: 6 decimals -> price in 1e30
+        uint256 dibgtPrice = dolomite.getMarketPrice(38).value;
+        uint256 usdcPrice = dolomite.getMarketPrice(2).value;
+
+        // diBGT price in 1e18 precision (36 - 18 decimals)
+        // USDC price in 1e30 precision (36 - 6 decimals)
+        // Result in USDC raw units (6 decimals): collateral * dibgtPrice / usdcPrice
+        // 40% of collateral value
+        uint256 borrowUSDC = (uint256(collateral) * dibgtPrice * 40) / (100 * usdcPrice);
+
+        console.log("=== Borrow Half Collateral ===");
+        console.log("diBGT price (1e18):", dibgtPrice);
+        console.log("USDC price (1e30):", usdcPrice);
+        console.log("Collateral (diBGT):", uint256(collateral));
+        console.log("Borrow amount (USDC):", borrowUSDC);
+
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+        getVault(vault).borrowAssetFromDolomite(borrowUSDC);
+        vm.stopBroadcast();
+
+        console.log("Borrowed successfully!");
+    }
+
+    function withdrawAllFromDolomite(address vault) public {
+        // 1. Log current position
+        getDebtAccountBalanceFromDolomite(vault);
+
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+
+        // 2. Check if debt exists
+        (, int256 borrowBalance) = getVault(vault).getDebtAccountBalanceFromDolomite();
+
+        if (borrowBalance < 0) {
+            // Has debt: repay all (also withdraws collateral + excess USDC)
+            console.log("Repaying debt and withdrawing all...");
+            getVault(vault).repayDebtToDolomite(0);
+        } else {
+            // No debt: just withdraw collateral
+            (int256 mainCollateral, ) = getVault(vault).getMainAccountBalanceFromDolomite();
+            if (mainCollateral > 0) {
+                console.log("No debt, withdrawing collateral:", uint256(mainCollateral));
+                getVault(vault).withdrawCollateralFromDolomite(0);
+            } else {
+                console.log("Nothing to withdraw - position is empty");
+            }
+        }
+
+        vm.stopBroadcast();
+    }
+
+    function debugVaultState(address vault) public {
+        DiracUp v = getVault(vault);
+
+        // Check trade cycle status
+        uint256 cycleId = v.currentTradeCycleId();
+        console.log("=== Vault Debug ===");
+        console.log("Current cycle ID:", cycleId);
+
+        // Check trade cycle status via raw call (avoid Position[] decode issue)
+        (bool ok, bytes memory data) = vault.staticcall(abi.encodeWithSignature("tradeCycles(uint256)", cycleId));
+        if (ok && data.length >= 32) {
+            uint8 status = uint8(uint256(bytes32(data)));
+            console.log("Cycle status (0=INIT,1=OPEN,2=PENDING,3=CLOSED):", status);
+        }
+
+        // Check internal counters
+        (uint256 collateral, uint256 borrowed) = v.getDolomitePosition();
+        console.log("totalCollateralDeposited:", collateral);
+        console.log("totalAssetBorrowed:", borrowed);
+
+        // Check roles
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        address deployer = vm.addr(deployerPrivateKey);
+        bool isOperator = v.hasRole(keccak256("OPERATOR_ROLE"), deployer);
+        bool isAdmin = v.hasRole(0x00, deployer);
+        console.log("Deployer is operator:", isOperator);
+        console.log("Deployer is admin:", isAdmin);
+
+        // Check isolation proxy
+        address proxy = v.dolomiteIsolationProxy();
+        console.log("Isolation proxy:");
+        console.logAddress(proxy);
+
+        // Check paused
+        bool paused = v.paused();
+        console.log("Paused:", paused);
+
+        // Check Dolomite balance (view)
+        (int256 mainCol, ) = v.getMainAccountBalanceFromDolomite();
+        console.log("Dolomite main balance (view):");
+        console.logInt(mainCol);
+
+        // Check balance via broadcast context + try withdraw
+        uint256 pk = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(pk);
+        (int256 mainCol2, ) = v.getMainAccountBalanceFromDolomite();
+        console.log("Dolomite main balance (broadcast):");
+        console.logInt(mainCol2);
+
+        if (mainCol2 > 0) {
+            console.log("Attempting withdraw of:", uint256(mainCol2));
+            try v.withdrawCollateralFromDolomite(uint256(mainCol2)) {
+                console.log("Withdraw SUCCESS");
+            } catch Error(string memory reason) {
+                console.log("Withdraw FAILED (reason):", reason);
+            } catch (bytes memory lowLevelData) {
+                console.log("Withdraw FAILED (low-level):");
+                console.logBytes(lowLevelData);
+            }
+        }
+        vm.stopBroadcast();
+    }
+
+    function getMainAccountBalanceFromDolomite(address vault) public {
+        (int256 collateralBalance, int256 borrowBalance) = getVault(vault).getMainAccountBalanceFromDolomite();
+        console.log("=== Main Account ===");
+        console.log("Collateral (diBGT):");
+        console.logInt(collateralBalance);
+        console.log("Borrow (USDC):");
+        console.logInt(borrowBalance);
+    }
+
     function getDebtAccountBalanceFromDolomite(address vault) public{
        // uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
        // vm.startBroadcast(deployerPrivateKey);
         (int256 collateralBalance, int256 borrowBalance) = getVault(vault).getDebtAccountBalanceFromDolomite();
-        console.log(collateralBalance);
-        console.log(borrowBalance);
+        console.log("=== Debt Account ===");
+        console.log("Collateral (diBGT):");
+        console.logInt(collateralBalance);
+        console.log("Borrow (USDC):");
+        console.logInt(borrowBalance);
         //vm.stopBroadcast();
     }
 
-    
+    function checkAllowedTrader(address vault, address trader) public {
+        bool allowed = getVault(vault).allowedTraders(trader);
+        console.log("=== Allowed Trader ===");
+        console.logAddress(trader);
+        console.log("Allowed:", allowed);
+    }
+
+    function rescueToken(address vault, address token, address to) public {
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+        getVault(vault).rescueToken(token, to);
+        vm.stopBroadcast();
+    }
+
+    function getCycleHistory(address vault, uint256 cycleId) public {
+        DiracUp v = getVault(vault);
+        Data.Position[] memory positions = v.getCyclePositions(cycleId);
+
+        string[8] memory opNames = [
+            "SWAP",
+            "SUPPLY_COLLATERAL",
+            "BORROW_ASSET",
+            "DEPOSIT_ORDERLY",
+            "WITHDRAW_ORDERLY",
+            "REPAY_DEBT",
+            "REPAY_DEBT_WITH_COLLATERAL",
+            "WITHDRAW_COLLATERAL"
+        ];
+
+        console.log("=== Cycle", cycleId, "History ===");
+        console.log("Total operations:", positions.length);
+
+        for (uint256 i = 0; i < positions.length; i++) {
+            console.log("---");
+            console.log("Op #", i);
+            console.log("  Type:", opNames[uint8(positions[i].operationType)]);
+            console.log("  Amount:", positions[i].amount);
+            console.log("  Timestamp:", positions[i].timestamp);
+        }
+    }
+
+    function getAllowedTraders(address vault) public {
+        DiracUp v = getVault(vault);
+        console.log("=== Allowed Traders Check ===");
+
+        address[5] memory traders = [
+            0xFd88aD4849BA0F729D6fF4bC27Ff948Ab1Ac3dE7,
+            0x34E08961BFF5FE27b44F814A470970dB6e90108A,
+            0x27F66bA3fDa600239F48526Bb26A1F8D5700ccf7,
+            0x2d4507003Ec7fCB2Bb8CC8f81E61740e249d417A,
+            0xBDfa234cD3e53E0c1e898D5C26de3a5f5e559e49
+        ];
+
+        for (uint256 i = 0; i < traders.length; i++) {
+            bool allowed = v.allowedTraders(traders[i]);
+            console.logAddress(traders[i]);
+            console.log("  Allowed:", allowed);
+        }
+    }
 
 }
