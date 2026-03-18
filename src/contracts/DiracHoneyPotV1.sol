@@ -22,7 +22,6 @@ import {DolomiteLib} from "../libraries/DolomiteLib.sol";
 import {SwapLib} from "../libraries/SwapLib.sol";
 import {DiracConstants} from "../libraries/DiracConstants.sol";
 
- /// @custom:oz-upgrades-from  DiracHoneyPotV1
 contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
     using SafeERC20 for IERC20;
 
@@ -736,9 +735,6 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         totalReceived += msg.value;
     }
 
-    ////////////////////////////////////////////////////////////////////////////
-    /////////////////////////// INTERNAL HELPERS ///////////////////////////////
-    ////////////////////////////////////////////////////////////////////////////
 
     /**
      * @notice Shared collateral withdrawal logic (eliminates duplication)
@@ -779,9 +775,7 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
                (address(rewardToken) != address(0) && token == address(rewardToken));
     }
 
-    ////////////////////////////////////////////////////////////////////////////
-    //////////////////////////// ERC4626 MAX OVERRIDES /////////////////////////
-    ////////////////////////////////////////////////////////////////////////////
+   
 
     function maxDeposit(address) public view override returns (uint256) {
         return _isTradeClosed() && !paused() ? type(uint256).max : 0;
@@ -799,18 +793,20 @@ contract DiracHoneyPotV1 is Controller, ERC4626Upgradeable {
         return _isTradeClosed() && !paused() ? super.maxRedeem(owner) : 0;
     }
 
-    ////////////////////////////////////////////////////////////////////////////
-    //////////////////////////// ADMIN SETTERS /////////////////////////////////
-    ////////////////////////////////////////////////////////////////////////////
+  
 
     function setAllowedTrader(address _trader, bool _allowed) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (_trader == address(0)) revert Events.ZeroAddress();
         allowedTraders[_trader] = _allowed;
     }
 
-    ////////////////////////////////////////////////////////////////////////////
-    //////////////////////////// STORAGE ///////////////////////////////////////
-    ////////////////////////////////////////////////////////////////////////////
+     function rescueToken(address _token, address _to) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (_to == address(0)) revert Events.ZeroAddress();
+        uint256 balance = IERC20(_token).balanceOf(address(this));
+        if (balance == 0) revert Events.ZeroAmount();
+        IERC20(_token).safeTransfer(_to, balance);
+    }
+  
 
     /// @notice Whitelisted trader addresses for Dolomite zap operations
     mapping(address => bool) public allowedTraders;
