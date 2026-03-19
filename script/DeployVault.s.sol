@@ -4,8 +4,8 @@ pragma solidity ^0.8.10;
 import {Script, console} from "forge-std/Script.sol";
 import {DiracHoneyPotV1} from "../src/contracts/DiracHoneyPotV1.sol";
 import {
-    ERC1967Proxy
-} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+    TransparentUpgradeableProxy
+} from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 contract DeployVault is Script {
@@ -30,13 +30,14 @@ contract DeployVault is Script {
         address iBGT = vm.envOr("IBGT_COLLATERAL", mainnetIBGT);
         address USDC = vm.envOr("USDC_ASSET", mainnetUSDC);
 
+        address deployer = vm.addr(deployerPrivateKey);
         vm.startBroadcast(deployerPrivateKey);
 
         console.log("Deploying DiracHoneyPotV1 implementation...");
         DiracHoneyPotV1 implementation = new DiracHoneyPotV1();
         console.log("Implementation deployed at:", address(implementation));
 
-        console.log("Deploying ERC1967Proxy...");
+        console.log("Deploying TransparentUpgradeableProxy...");
         bytes memory initData = abi.encodeWithSelector(
             DiracHoneyPotV1.initialize.selector,
             orderlyVault,
@@ -45,8 +46,9 @@ contract DeployVault is Script {
             IERC20(USDC)
         );
 
-        ERC1967Proxy proxy = new ERC1967Proxy(
+        TransparentUpgradeableProxy proxy = new TransparentUpgradeableProxy(
             address(implementation),
+            deployer,
             initData
         );
         console.log("Proxy deployed at:", address(proxy));

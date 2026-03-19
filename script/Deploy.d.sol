@@ -10,17 +10,13 @@ import {IVault, VaultTypes} from "../src/interfaces/IOrderly.sol";
 import {IKXRouter} from "../src/interfaces/IKXRouter.sol";
 import { Upgrades } from "openzeppelin-foundry-upgrades/Upgrades.sol";
 import { Options } from "openzeppelin-foundry-upgrades/Options.sol";
-import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import { TransparentUpgradeableProxy, ITransparentUpgradeableProxy } from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
+import { ProxyAdmin } from "@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol";
 import {DiracHoneyPotV1} from "../src/contracts/DiracHoneyPotV1.sol";
 import {DiracUp} from "../src/contracts/DiracUp.sol";
 
 import {IDolomiteMargin} from "../src/interfaces/IDolomite.sol";
 import {Data} from "../src/data/Data.sol";
-import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
-
-interface IUUPSProxy {
-    function upgradeToAndCall(address newImplementation, bytes memory data) external payable;
-}
 
 contract DeployDirac is Script{
 
@@ -134,19 +130,20 @@ contract DeployDirac is Script{
         //withdrawCollateralFromDolomite(vault,36 ether);
         //withdraw(vault, 22000000);
 
-        //TODO: replace tradeData with actual encoded swap route from aggregator API (Odos/Paraswap)
-        bytes memory tradeData_ = hex"549943e04f40284185054145c6E4e9568C1D32410000000000000000000000000000000000000000000000000000000000000001297b4c0000000000000000000000000000000000000000000000000000000000d705800000000000000000000000000000000000000000000000000000000001297b4c01ac03CABA51e17c86c921E1f6CBFBdC91F8BB2E6b01ffff01b186949793248abf961ee8cff59c6a0dd314fbbc0127F66bA3fDa600239F48526Bb26A1F8D5700ccf70001D77552D3849ab4D8C3b189A9582d0ba4C1F4f91201ffff01df1c7b8ab2c4fa455a641153c1b02a151840a6430027F66bA3fDa600239F48526Bb26A1F8D5700ccf700019b6761bf2397Bb5a6624a856cC84A3A14Dcd3fe501ffff01fcb24b3b7e87e3810b150d25d5964c566d9a2b6f0027F66bA3fDa600239F48526Bb26A1F8D5700ccf70001696969696969696969696969696969696969696901ffff014866dd95a3bc4eb40dd1b659489e3410dae3287f0027F66bA3fDa600239F48526Bb26A1F8D5700ccf700";
-        uint256 zapAmountiBGT_ = 32818652466576012293; // 0 = zap all collateral
-        uint256 minUSDCOut_ = 19105840; // TODO: set slippage protection
-        address traderAddress_ = 0xFd88aD4849BA0F729D6fF4bC27Ff948Ab1Ac3dE7;
-
-        repayDebtWithCollateral(vault, zapAmountiBGT_, minUSDCOut_, tradeData_, traderAddress_);
+        // TODO: replace pathDefinition with actual OogaBooga /v1/swap API response
+        bytes memory pathDefinition_ = hex"549943e04f40284185054145c6E4e9568C1D32410000000000000000000000000000000000000000000000000000000000000001151e3f0000000000000000000000000000000000000000000000000000000000bbb4a4000000000000000000000000000000000000000000000000000000000114b7d601ac03CABA51e17c86c921E1f6CBFBdC91F8BB2E6b01ffff018fef9a691fd602a5c751e241aa96dded1aad06cb0027F66bA3fDa600239F48526Bb26A1F8D5700ccf700019b6761bf2397Bb5a6624a856cC84A3A14Dcd3fe502eeee01fcb24b3b7e87e3810b150d25d5964c566d9a2b6f0027F66bA3fDa600239F48526Bb26A1F8D5700ccf700ffff01f41770d8f5504c5b00e761fe7d73df4b386cccef0027F66bA3fDa600239F48526Bb26A1F8D5700ccf70001696969696969696969696969696969696969696902f776014866dd95a3bc4eb40dd1b659489e3410dae3287f0027F66bA3fDa600239F48526Bb26A1F8D5700ccf700ffff00ACFBaA2Dd79818c32804c5d79ec63079D1291E830127F66bA3fDa600239F48526Bb26A1F8D5700ccf7000bb801FCBD14DC51f0A4d49d5E53C2E0950e0bC26d0Dce01ffff01d667467e27cd3ff1845f08c2d9e638b57ddc75c30027F66bA3fDa600239F48526Bb26A1F8D5700ccf700";
+        uint256 minAmountOut_ = 17797990; // TODO: set slippage protection
+        uint256 expectedAmountOut_ = 18161215; // TODO: set expected output from OogaBooga quote
+        //repayDebtWithCollateral(vault, minAmountOut_, expectedAmountOut_, pathDefinition_);
+        withdraw(vault, 18892410);
 
         //requestToEndTradeCycle(vault);
         //endTradeCycle(vault);
         //withdraw(vault, 13000000);
         //startTradeCycle(vault, 100 days);
         //upgrade(vault);
+        //getDebtAccountBalanceFromDolomite(vault);
+        //getMainAccountBalanceFromDolomite(vault);
 
         //deploy();
         //addOperator(vault, 0x22F739E78BC67A5dc3222e97b7f01062e3e5869f);
@@ -161,6 +158,7 @@ contract DeployDirac is Script{
 
     function deploy() public {
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        address deployer = vm.addr(deployerPrivateKey);
         vm.startBroadcast(deployerPrivateKey);
 
         DiracHoneyPotV1 implementation = new DiracHoneyPotV1();
@@ -177,13 +175,20 @@ contract DeployDirac is Script{
             )
         );
 
-        ERC1967Proxy proxy = new ERC1967Proxy(
+        TransparentUpgradeableProxy proxy = new TransparentUpgradeableProxy(
             address(implementation),
+            deployer,
             initData
         );
 
         console.log("Proxy:");
         console.logAddress(address(proxy));
+
+        // ProxyAdmin auto-deployed by OZ TransparentUpgradeableProxy
+        bytes32 ADMIN_SLOT = 0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103;
+        address proxyAdmin = address(uint160(uint256(vm.load(address(proxy), ADMIN_SLOT))));
+        console.log("ProxyAdmin:");
+        console.logAddress(proxyAdmin);
 
         vm.stopBroadcast();
     }
@@ -207,12 +212,15 @@ contract DeployDirac is Script{
         );
         vm.stopBroadcast();
     }
-    function revertUpgrade(address proxyAddress, address oldImplementation) public {
+    function revertUpgrade(address proxyAddress, address proxyAdminAddress, address oldImplementation) public {
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         vm.startBroadcast(deployerPrivateKey);
 
-        // Call upgradeToAndCall via UUPS interface on the proxy
-        IUUPSProxy(proxyAddress).upgradeToAndCall(oldImplementation, "");
+        ProxyAdmin(proxyAdminAddress).upgradeAndCall(
+            ITransparentUpgradeableProxy(proxyAddress),
+            oldImplementation,
+            ""
+        );
 
         vm.stopBroadcast();
         console.log("Reverted to old implementation:");
@@ -381,15 +389,27 @@ contract DeployDirac is Script{
 
     function repayDebtWithCollateral(
         address vault,
-        uint256 zapAmountiBGT,
-        uint256 minUSDCOut,
-        bytes memory tradeData,
-        address traderAddress
+        uint256 minAmountOut,
+        uint256 expectedAmountOut,
+        bytes memory pathDefinition
     ) public {
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         vm.startBroadcast(deployerPrivateKey);
-        getVault(vault).repayDebtWithCollateral(zapAmountiBGT, minUSDCOut, tradeData, traderAddress);
+        getVault(vault).repayDebtWithCollateral(minAmountOut, expectedAmountOut, pathDefinition);
         vm.stopBroadcast();
+    }
+
+    function _readImplConstants() internal view {
+        // Read from implementation directly to avoid proxy selector collision
+        address impl = 0x588A81bC3fd7D2af47bbaB67A70903aEd3de869E;
+        (bool ok1, bytes memory d1) = impl.staticcall(abi.encodeWithSignature("DOLOMITE_OOGA_ADAPTER()"));
+        (bool ok2, bytes memory d2) = impl.staticcall(abi.encodeWithSignature("OOGABOOGA_EXECUTOR()"));
+        console.log("DOLOMITE_OOGA_ADAPTER:");
+        if (ok1) console.logAddress(abi.decode(d1, (address)));
+        else console.log("FAILED (selector collision)");
+        console.log("OOGABOOGA_EXECUTOR:");
+        if (ok2) console.logAddress(abi.decode(d2, (address)));
+        else console.log("FAILED (selector collision)");
     }
 
     function readAllVariables(address vault) public {
@@ -444,6 +464,12 @@ contract DeployDirac is Script{
         console.log("rewardToken:");
         console.logAddress(address(v.rewardToken()));
 
+        // === Dolomite Constants ===
+        console.log("\n--- Dolomite Constants ---");
+        console.log("DIBGT_UNWRAPPER_TRADER:");
+        console.logAddress(v.DIBGT_UNWRAPPER_TRADER());
+        _readImplConstants();
+
         // === Dolomite Live Balances ===
         console.log("\n--- Dolomite Live Balances ---");
         (int256 mainCol, int256 mainUSDC) = v.getMainAccountBalanceFromDolomite();
@@ -478,11 +504,11 @@ contract DeployDirac is Script{
         // === Trade Cycle Info ===
         console.log("\n--- Current Trade Cycle ---");
         uint256 cycleId = v.currentTradeCycleId();
-        (bool ok, bytes memory data) = vault.staticcall(abi.encodeWithSignature("tradeCycles(uint256)", cycleId));
-        if (ok && data.length >= 32) {
-            uint8 status = uint8(uint256(bytes32(data)));
-            console.log("Cycle status (0=INIT,1=OPEN,2=PENDING,3=CLOSED):", status);
-        }
+        Data.TradeCycle memory cycle = v.tradeCycles(cycleId);
+        console.log("Cycle status (0=INIT,1=OPEN,2=PENDING,3=CLOSED):", uint8(cycle.status));
+        console.log("Cycle startedAt:", cycle.startedAt);
+        console.log("Cycle endedAt:", cycle.endedAt);
+        console.log("Cycle AmountAvailable:", cycle.AmountAvailable);
 
         // === Allowed Traders ===
         console.log("\n--- Allowed Traders ---");

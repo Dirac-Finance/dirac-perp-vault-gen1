@@ -9,8 +9,8 @@ import {IKXRouter} from "../src/interfaces/IKXRouter.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Events} from "../src/events/Events.sol";
 import {
-    ERC1967Proxy
-} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+    TransparentUpgradeableProxy
+} from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
 
 /**
  * @title DiracHoneyPotV1 Full Flow Test
@@ -89,8 +89,9 @@ contract DiracHoneyPotV1Test is Test {
             IERC20(USDC) // Deposit asset (USDC) - what users deposit!
         );
 
-        ERC1967Proxy proxy = new ERC1967Proxy(
+        TransparentUpgradeableProxy proxy = new TransparentUpgradeableProxy(
             address(implementation),
+            admin,
             initData
         );
         vault = DiracHoneyPotV1(payable(address(proxy)));
