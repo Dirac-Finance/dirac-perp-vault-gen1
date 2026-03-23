@@ -27,6 +27,9 @@ library Events {
     event InterestBufferUpdated(uint256 newBps);
     event OrderlyAssetsUpdated(uint256 oldAmount, uint256 newAmount);
 
+    // Factory Events
+    event VaultCreated(address indexed vault, address indexed curator);
+
     // Position tracking
     event PositionRecorded(uint256 indexed tradeCycleId, uint8 indexed operationType, uint256 amount);
 
@@ -44,4 +47,5 @@ library Events {
     error TraderNotAllowed();
     error SwapTokenNotAllowed();
     error InvalidEndDate();
+    error IsolationModeRequired();
 }

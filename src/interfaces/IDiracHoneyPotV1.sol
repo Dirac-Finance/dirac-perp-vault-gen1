@@ -6,239 +6,76 @@ import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import {VaultTypes} from "./IOrderly.sol";
 import {IKXRouter} from "./IKXRouter.sol";
 import {Data} from "../data/Data.sol";
+import {IDolomiteMargin, IDepositWithdrawalRouter, IBorrowPositionRouter, IGenericTraderRouter} from "./IDolomite.sol";
 
-/**
- * @title IDiracHoneyPotV1
- * @notice Interface for the Dirac Honeypot Perpetual Vault
- * @dev Combines ERC4626 vault with leveraged trading on Dolomite and Orderly
- */
 interface IDiracHoneyPotV1 is IERC4626 {
 
     // ============================================
     // Initialization
     // ============================================
 
-    /**
-     * @notice Initializes the vault with the specified parameters
-     * @param _ivault The address of the Orderly vault contract
-     * @param _collateralAsset The collateral token address (iBGT)
-     * @param _borrowAsset The borrow token address (USDC)
-     * @param _assetDeposit The ERC20 token used for deposits (USDC)
-     */
-    function initialize(
-        address _ivault,
-        address _collateralAsset,
-        address _borrowAsset,
-        IERC20 _assetDeposit
-    ) external;
+    function initialize(Data.VaultConfig calldata config) external;
 
     // ============================================
     // ERC4626 Vault Functions (Overridden)
     // ============================================
 
-    /**
-     * @notice Deposits assets and mints corresponding shares
-     * @dev Only allowed when trade cycle is CLOSED/INIT
-     * @param _assets The amount of assets to deposit
-     * @param _receiver The address receiving the minted shares
-     * @return shares The number of shares minted
-     */
-    function deposit(
-        uint256 _assets,
-        address _receiver
-    ) external returns (uint256 shares);
-
-    /**
-     * @notice Mints shares corresponding to the specified amount of assets
-     * @dev Only allowed when trade cycle is CLOSED/INIT
-     * @param _shares The number of shares to mint
-     * @param _receiver The address receiving the minted shares
-     * @return assets The amount of assets corresponding to the minted shares
-     */
-    function mint(
-        uint256 _shares,
-        address _receiver
-    ) external returns (uint256 assets);
-
-    /**
-     * @notice Withdraws assets by burning shares
-     * @dev Only allowed when trade cycle is CLOSED/INIT
-     * @param _assets The amount of assets to withdraw
-     * @param _receiver The address receiving the withdrawn assets
-     * @param _owner The owner of the shares being burned
-     * @return shares The number of shares burned
-     */
-    function withdraw(
-        uint256 _assets,
-        address _receiver,
-        address _owner
-    ) external returns (uint256 shares);
-
-    /**
-     * @notice Redeems shares for assets
-     * @dev Only allowed when trade cycle is CLOSED/INIT
-     * @param _shares The number of shares to redeem
-     * @param _receiver The address receiving the redeemed assets
-     * @param _owner The owner of the shares being redeemed
-     * @return assets The amount of assets received
-     */
-    function redeem(
-        uint256 _shares,
-        address _receiver,
-        address _owner
-    ) external returns (uint256 assets);
+    function deposit(uint256 _assets, address _receiver) external returns (uint256 shares);
+    function mint(uint256 _shares, address _receiver) external returns (uint256 assets);
+    function withdraw(uint256 _assets, address _receiver, address _owner) external returns (uint256 shares);
+    function redeem(uint256 _shares, address _receiver, address _owner) external returns (uint256 assets);
 
     // ============================================
-    // Swap Functions (Kodiak DEX)
+    // Swap Functions
     // ============================================
 
-    /**
-     * @notice Executes a token swap using the Kodiak Router
-     * @dev Only callable by OPERATOR_ROLE. Approvals are hardcoded to KXRouter.
-     * @param tokenIn The address of the input token
-     * @param wrapIn Whether to wrap the input token
-     * @param amountIn The amount of the input token to swap
-     * @param tokenOut The address of the output token
-     * @param unwrapOut Whether to unwrap the output token
-     * @param minAmountOut The minimum acceptable amount of output token
-     * @param swapDatas The swap data containing router and encoded instructions
-     * @param feeDatas The fee data including fee quote and referral info
-     */
     function swapKodiak(
-        address tokenIn,
-        bool wrapIn,
-        uint256 amountIn,
-        address tokenOut,
-        bool unwrapOut,
-        uint256 minAmountOut,
-        IKXRouter.SwapData calldata swapDatas,
-        IKXRouter.FeeData calldata feeDatas
+        address tokenIn, bool wrapIn, uint256 amountIn,
+        address tokenOut, bool unwrapOut, uint256 minAmountOut,
+        IKXRouter.SwapData calldata swapDatas, IKXRouter.FeeData calldata feeDatas
     ) external;
 
     // ============================================
     // Orderly Functions
     // ============================================
 
-    /**
-     * @notice Delegates signer for Orderly
-     * @dev Only callable by OPERATOR_ROLE
-     * @param data The data for the delegate signer
-     */
     function delegateSigner(VaultTypes.VaultDelegate calldata data) external;
-
-    /**
-     * @notice Deposits to Orderly for perpetuals trading
-     * @dev Only callable by OPERATOR_ROLE
-     * @param data The data for the deposit
-     * @param fee The fee for the deposit
-     */
-    function depositToOrderly(
-        VaultTypes.VaultDepositFE calldata data,
-        uint256 fee
-    ) external;
+    function depositToOrderly(VaultTypes.VaultDepositFE calldata data, uint256 fee) external;
 
     // ============================================
-    // Dolomite Functions
+    // Dolomite Functions (Isolate Mode)
     // ============================================
 
-    /**
-     * @notice Supply iBGT to Dolomite as collateral
-     * @dev Only callable by OPERATOR_ROLE during OPEN trade cycle
-     * @param _amount Amount of iBGT to supply
-     */
     function supplyCollateralToDolomite(uint256 _amount) external;
-
-    /**
-     * @notice Borrow USDC against iBGT collateral
-     * @dev Only callable by OPERATOR_ROLE during OPEN trade cycle
-     * @param _borrowAmount Amount of USDC to borrow (in 18 decimals)
-     */
     function borrowAssetFromDolomite(uint256 _borrowAmount) external;
-
-    /**
-     * @notice Repay USDC debt and close borrow position
-     * @dev Only callable by OPERATOR_ROLE during OPEN trade cycle
-     * @param _amount Amount to repay (0 = auto-calculate with configurable buffer)
-     */
     function repayDebtToDolomite(uint256 _amount) external;
-
-    /**
-     * @notice Repay debt by zapping collateral to debt asset
-     * @param zapAmountiBGT Amount of iBGT to zap (0 = zap all collateral)
-     * @param minUSDCOut Minimum USDC to receive from zap
-     * @param tradeData Encoded trade data for the zap
-     * @param traderAddress Address of the trader contract
-     */
-    function repayDebtWithCollateral(
-        uint256 zapAmountiBGT,
-        uint256 minUSDCOut,
-        bytes calldata tradeData,
-        address traderAddress
-    ) external;
-
-    /**
-     * @notice Withdraw iBGT from Dolomite
-     * @dev Only callable by OPERATOR_ROLE during OPEN trade cycle
-     * @dev Requires all debt to be repaid first
-     * @param _amount Amount of iBGT to withdraw (0 = withdraw all)
-     */
+    function repayDebtWithCollateral(uint256 minAmountOut, uint256 expectedAmountOut, bytes calldata pathDefinition) external;
     function withdrawCollateralFromDolomite(uint256 _amount) external;
-
-    /**
-     * @notice Claims rewards from the underlying staking protocol
-     */
     function claimRewardsFromDolomite() external;
 
-    /**
-     * @notice Sets the interest buffer in basis points
-     * @param _bps Buffer in basis points (max 5000 = 50%)
-     */
+    // ============================================
+    // Setters
+    // ============================================
+
     function setInterestBufferBps(uint256 _bps) external;
-
-    /**
-     * @notice Sets the total assets tracked in Orderly
-     * @param _amount USDC amount in Orderly
-     */
     function setTotalAssetsInOrderly(uint256 _amount) external;
-
-    /**
-     * @notice Sets the Dolomite isolation mode proxy address
-     * @param _proxy The proxy address
-     */
     function setDolomiteIsolationProxy(address _proxy) external;
-
-    /**
-     * @notice Withdraw native ETH/BERA from the vault
-     * @param _to The address to send the ETH/BERA to
-     * @param _amount The amount to withdraw (0 = withdraw all)
-     */
+    function setUnwrapperTrader(address _trader) external;
+    function setOogaAdapter(address _adapter) external;
+    function setOogaExecutor(address _executor) external;
     function withdrawETH(address payable _to, uint256 _amount) external;
-
-    /**
-     * @notice Whitelist or remove a trader address for Dolomite zap operations
-     * @param _trader The trader address
-     * @param _allowed Whether the trader is allowed
-     */
     function setAllowedTrader(address _trader, bool _allowed) external;
-
-    /**
-     * @notice Sets the reward token address
-     * @param _token The reward token address
-     */
     function setRewardToken(address _token) external;
+    function rescueToken(address _token, address _to) external;
 
     // ============================================
     // Trade Cycle Control Functions
     // ============================================
 
     function initializeCycle() external;
-
     function startTradeCycle(uint256 _duration) external;
-
     function updateTradeCycleDuration(uint40 _newTradeCycleEndDate) external;
-
     function requestToEndTradeCycle() external;
-
     function endTradeCycle() external;
 
     // ============================================
@@ -246,179 +83,62 @@ interface IDiracHoneyPotV1 is IERC4626 {
     // ============================================
 
     function emergencyPause() external;
-
     function emergencyUnpause() external;
 
     // ============================================
     // View Functions - Dolomite Positions
     // ============================================
 
-    /**
-     * @notice Get balances for BORROW_ACCOUNT
-     * @return collateralBalance iBGT collateral (positive) or debt (negative)
-     * @return borrowBalance USDC balance (positive) or debt (negative)
-     */
-    function getDebtAccountBalanceFromDolomite()
-        external
-        view
-        returns (int256 collateralBalance, int256 borrowBalance);
-
-    /**
-     * @notice Get balances for MAIN_ACCOUNT (account 0)
-     * @return collateralBalance iBGT balance (positive) or debt (negative)
-     * @return borrowBalance USDC balance (positive) or debt (negative)
-     */
-    function getMainAccountBalanceFromDolomite()
-        external
-        view
-        returns (int256 collateralBalance, int256 borrowBalance);
-
-    /**
-     * @notice Get Dolomite position summary
-     * @return collateral Total iBGT in Dolomite
-     * @return borrowed Total USDC debt
-     */
-    function getDolomitePosition()
-        external
-        view
-        returns (uint256 collateral, uint256 borrowed);
-
-    /**
-     * @notice Get contract token balances
-     * @return iBGT balance
-     * @return USDC balance
-     * @return Deposit asset balance
-     */
-    function getContractBalances()
-        external
-        view
-        returns (uint256, uint256, uint256);
-
-    /**
-     * @notice Get all positions for a given trade cycle
-     * @param _cycleId The trade cycle ID
-     * @return positions Array of all operations recorded this cycle
-     */
-    function getCyclePositions(uint256 _cycleId)
-        external
-        view
-        returns (Data.Position[] memory positions);
-
-    /**
-     * @notice Get the number of positions for a given trade cycle
-     * @param _cycleId The trade cycle ID
-     * @return count Number of positions
-     */
-    function getCyclePositionCount(uint256 _cycleId)
-        external
-        view
-        returns (uint256 count);
-
-    /**
-     * @notice Get leverage ratio
-     * @return Leverage (1e18 scale, 1e18 = 1x)
-     */
+    function getDebtAccountBalanceFromDolomite() external view returns (int256 collateralBalance, int256 borrowBalance);
+    function getMainAccountBalanceFromDolomite() external view returns (int256 collateralBalance, int256 borrowBalance);
+    function getDolomitePosition() external view returns (uint256 collateral, uint256 borrowed);
+    function getContractBalances() external view returns (uint256, uint256, uint256);
+    function getCyclePositions(uint256 _cycleId) external view returns (Data.Position[] memory positions);
+    function getCyclePositionCount(uint256 _cycleId) external view returns (uint256 count);
     function getLeverageRatio() external view returns (uint256);
 
     // ============================================
     // View Functions - State Variables
     // ============================================
 
-    /**
-     * @notice Total BERA received (gas refunds)
-     */
     function totalReceived() external view returns (uint256);
-
-    /**
-     * @notice Collateral token (iBGT)
-     */
     function collateralAsset() external view returns (IERC20);
-
-    /**
-     * @notice Borrow token (USDC)
-     */
     function borrowAsset() external view returns (IERC20);
-
-    /**
-     * @notice Total iBGT deposited to Dolomite
-     */
     function totalCollateralDeposited() external view returns (uint256);
-
-    /**
-     * @notice Total USDC borrowed from Dolomite
-     */
     function totalAssetBorrowed() external view returns (uint256);
-
-    /**
-     * @notice Interest buffer in basis points
-     */
     function interestBufferBps() external view returns (uint256);
-
-    /**
-     * @notice USDC balance tracked in Orderly
-     */
     function totalAssetsInOrderly() external view returns (uint256);
-
-    /**
-     * @notice User deposit amounts
-     */
     function userDeposits(address user) external view returns (uint256);
-
-    /**
-     * @notice Total number of users
-     */
     function totalUsers() external view returns (uint256);
-
-    /**
-     * @notice Total value locked
-     */
     function totalTVL() external view returns (uint256);
-
-    /**
-     * @notice Whether a trader address is whitelisted for zap operations
-     */
     function allowedTraders(address trader) external view returns (bool);
-
-    /**
-     * @notice Orderly vault address
-     */
     function ivault() external view returns (address);
-
-    /**
-     * @notice Deposit asset token
-     */
     function assetDeposit() external view returns (IERC20);
-
-    /**
-     * @notice Reward token from Dolomite staking
-     */
     function rewardToken() external view returns (IERC20);
-
-    /**
-     * @notice Trade cycle information
-     */
-    function tradeCycles(
-        uint256 tradeCycleId
-    ) external view returns (Data.TradeCycle memory);
-
-    /**
-     * @notice Current trade cycle ID
-     */
+    function tradeCycles(uint256 tradeCycleId) external view returns (Data.TradeCycle memory);
     function currentTradeCycleId() external view returns (uint256);
+
+    // ============================================
+    // Protocol Config (Storage)
+    // ============================================
+
+    function dolomiteMargin() external view returns (IDolomiteMargin);
+    function depositWithdrawalRouter() external view returns (IDepositWithdrawalRouter);
+    function borrowPositionRouter() external view returns (IBorrowPositionRouter);
+    function genericTraderRouter() external view returns (IGenericTraderRouter);
+    function kxRouter() external view returns (IKXRouter);
+    function collateralMarketId() external view returns (uint256);
+    function borrowMarketId() external view returns (uint256);
+    function pricingMarketId() external view returns (uint256);
+    function isIsolationMode() external view returns (bool);
+    function isolationMarketId() external view returns (uint256);
 
     // ============================================
     // Constants
     // ============================================
 
     function MAIN_ACCOUNT() external view returns (uint256);
-
     function BORROW_ACCOUNT() external view returns (uint256);
-
-    function DIBGT_MARKET_ID() external view returns (uint256);
-
-    function USDC_MARKET_ID() external view returns (uint256);
-
     function OPERATOR_ROLE() external view returns (bytes32);
-
     function DEFAULT_ADMIN_ROLE() external view returns (bytes32);
 }

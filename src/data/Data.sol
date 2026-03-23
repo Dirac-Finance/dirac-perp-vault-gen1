@@ -35,4 +35,27 @@ library Data {
         uint256 AmountAvailable;
         Position[] positions; // History of all operations this cycle
     }
+
+    struct VaultConfig {
+        string name;
+        string symbol;
+        address assetDeposit;
+        address collateralAsset;
+        address borrowAsset;
+        // Dolomite
+        address dolomiteMargin;
+        address depositWithdrawalRouter;
+        address borrowPositionRouter;    // address(0) if non-isolate
+        address genericTraderRouter;     // address(0) if not used
+        address kxRouter;
+        // Market IDs
+        uint256 collateralMarketId;
+        uint256 borrowMarketId;
+        uint256 pricingMarketId;
+        // Mode
+        bool isIsolationMode;
+        uint256 isolationMarketId;       // 0 if non-isolate
+        // Orderly (optional)
+        address orderlyVault;            // address(0) if not used
+    }
 }

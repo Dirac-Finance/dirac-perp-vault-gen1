@@ -12,7 +12,8 @@ import {
     IDolomiteMargin,
     IDepositWithdrawalRouter,
     IBorrowPositionRouter,
-    IGenericTraderRouter
+    IGenericTraderRouter,
+    IOogaBoogaRouter
 } from "../interfaces/IDolomite.sol";
 import {IKXRouter} from "../interfaces/IKXRouter.sol";
 import {DiracConstants} from "../libraries/DiracConstants.sol";
@@ -65,37 +66,35 @@ contract Controller is
     uint256 public accumulatedOrderlyPerte;
 
     /// @dev Reserved storage gap for future Controller upgrades
-    uint256[48] private __gap;
+    uint256[47] private __gap;
 
     // ============ Dolomite Constants ============
     /// @notice Main vault account
     uint256 public constant MAIN_ACCOUNT = 0;
-    /// @notice Borrow account- isolates borrow risk
+    /// @notice Borrow account - isolates borrow risk
     uint256 public constant BORROW_ACCOUNT = 123;
-    /// @notice diBGT market ID
-    uint256 public constant DIBGT_MARKET_ID = 38;
-    /// @notice iBGT market ID
-    uint256 public constant IBGT_MARKET_ID = 34;
-    /// @notice USDC market ID
-    uint256 public constant USDC_MARKET_ID = 2;
-    address public constant DIBGT_UNWRAPPER_TRADER =
-        0x34E08961BFF5FE27b44F814A470970dB6e90108A;
 
-    /// @notice Dolomite main contract
-    IDolomiteMargin public constant DOLOMITE_MARGIN =
-        IDolomiteMargin(0x003Ca23Fd5F0ca87D01F6eC6CD14A8AE60c2b97D);
-    /// @notice Dolomite deposit/withdrawal router
-    IDepositWithdrawalRouter public constant DEPOSIT_WITHDRAWAL_ROUTER =
-        IDepositWithdrawalRouter(0xf8b2c637A68cF6A17b1DF9F8992EeBeFf63d2dFf);
-    /// @notice Dolomite borrow position router
-    IBorrowPositionRouter public constant BORROW_POSITION_ROUTER =
-        IBorrowPositionRouter(0xF579b345cdA0860668b857De10ABD62442133D0F);
-    /// @notice Dolomite Generic trader router
-    IGenericTraderRouter public constant GENERIC_TRADER_ROUTER =
-        IGenericTraderRouter(0x7b61CbA306CfdB02493b94757143132B1b72Bc6b);
-    /// @notice Kodiak DEX router
-    IKXRouter public constant KXRouter =
-        IKXRouter(0x43Dac637c4383f91B4368041E7A8687da3806Cae);
+    // ============ Dolomite Protocol Addresses (storage) ============
+    IDolomiteMargin public dolomiteMargin;
+    IDepositWithdrawalRouter public depositWithdrawalRouter;
+    IBorrowPositionRouter public borrowPositionRouter;
+    IGenericTraderRouter public genericTraderRouter;
+    IKXRouter public kxRouter;
+
+    // ============ Market IDs (storage) ============
+    uint256 public collateralMarketId;
+    uint256 public borrowMarketId;
+    uint256 public pricingMarketId;
+
+    // ============ Mode ============
+    bool public isIsolationMode;
+
+    // ============ Isolation mode specific ============
+    uint256 public isolationMarketId;
+    address public unwrapperTrader;
+    address public oogaAdapter;
+    address public oogaExecutor;
+    address public odosTrader;
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -108,8 +107,7 @@ contract Controller is
      */
 
     function __Controller_init(
-        address _ivault,
-        IERC20 _assetDeposit
+        Data.VaultConfig calldata config
     ) internal onlyInitializing {
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
         _grantRole(OPERATOR_ROLE, msg.sender);
@@ -117,17 +115,32 @@ contract Controller is
         __Pausable_init();
         __ReentrancyGuard_init();
 
-        if (
-            address(_assetDeposit) == address(0) ||
-            address(_ivault) == address(0)
-        ) {
+        if (config.assetDeposit == address(0) || config.dolomiteMargin == address(0)) {
             revert("Zero address provided");
         }
 
         totalTVL = 0;
-        ivault = _ivault;
-        assetDeposit = _assetDeposit;
+        ivault = config.orderlyVault;
+        assetDeposit = IERC20(config.assetDeposit);
+        collateralAsset = IERC20(config.collateralAsset);
+        borrowAsset = IERC20(config.borrowAsset);
         interestBufferBps = 500; // 5% default
+
+        // Dolomite protocol addresses
+        dolomiteMargin = IDolomiteMargin(config.dolomiteMargin);
+        depositWithdrawalRouter = IDepositWithdrawalRouter(config.depositWithdrawalRouter);
+        borrowPositionRouter = IBorrowPositionRouter(config.borrowPositionRouter);
+        genericTraderRouter = IGenericTraderRouter(config.genericTraderRouter);
+        kxRouter = IKXRouter(config.kxRouter);
+
+        // Market IDs
+        collateralMarketId = config.collateralMarketId;
+        borrowMarketId = config.borrowMarketId;
+        pricingMarketId = config.pricingMarketId;
+
+        // Mode
+        isIsolationMode = config.isIsolationMode;
+        isolationMarketId = config.isolationMarketId;
     }
 
     function emergencyPause() external onlyRole(DEFAULT_ADMIN_ROLE) {

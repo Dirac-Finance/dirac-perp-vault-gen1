@@ -1,11 +1,20 @@
+
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.10;
 
 import {
     IDolomiteMargin,
     IDolomiteIsolationModeToken,
-    IGenericTraderBase
+    IGenericTraderBase,
+    IGenericTraderProxyV2,
+    IGenericTraderRouter,
+    IOogaBoogaRouter,
+    AccountBalanceLib,
+    IBorrowPositionRouter,
+    IDepositWithdrawalRouter
 } from "../interfaces/IDolomite.sol";
+import {DiracConstants} from "./DiracConstants.sol";
+import {Events} from "../events/Events.sol";
 
 /// @title DolomiteLib
 /// @notice Shared helpers for Dolomite balance queries and Wei conversions
@@ -170,6 +179,86 @@ library DolomiteLib {
         );
     }
 
+    /// @notice Queries both collateral and borrow balances for non-isolate mode
+    /// @dev Uses address(this) directly as owner (no isolation mode vault resolution)
+    function getAccountBalancesNonIsolate(
+        IDolomiteMargin dolomiteMargin,
+        uint256 accountNumber,
+        uint256 collateralMarketId,
+        uint256 borrowMarketId
+    ) internal view returns (int256 collateralBalance, int256 borrowBalance) {
+        collateralBalance = getAccountBalance(
+            dolomiteMargin,
+            address(this),
+            accountNumber,
+            collateralMarketId
+        );
+
+        borrowBalance = getAccountBalance(
+            dolomiteMargin,
+            address(this),
+            accountNumber,
+            borrowMarketId
+        );
+    }
+
+    /// @notice Computes total vault assets for non-isolate mode
+    /// @dev Simplified version: owner = address(this), single account (MAIN=0), no isolation mode resolution
+    function computeTotalAssetsNonIsolate(
+        IDolomiteMargin dolomiteMargin,
+        uint256 collateralMarketId,
+        uint256 borrowMarketId,
+        uint256 pricingMarketId,
+        uint256 mainAccount,
+        uint256 vaultBalance,
+        uint256 totalAssetsInOrderly
+    ) public view returns (uint256) {
+        uint256 fallbackValue = vaultBalance + totalAssetsInOrderly;
+
+        // Collateral in main account
+        int256 mainCollateral;
+        try dolomiteMargin.getAccountWei(
+            IDolomiteMargin.AccountInfo({owner: address(this), number: mainAccount}),
+            collateralMarketId
+        ) returns (IDolomiteMargin.Wei memory w) {
+            mainCollateral = weiToSignedInt(w);
+        } catch {
+            return fallbackValue;
+        }
+
+        // Debt in main account
+        int256 borrowDebt;
+        try dolomiteMargin.getAccountWei(
+            IDolomiteMargin.AccountInfo({owner: address(this), number: mainAccount}),
+            borrowMarketId
+        ) returns (IDolomiteMargin.Wei memory w) {
+            borrowDebt = weiToSignedInt(w);
+        } catch {
+            return fallbackValue;
+        }
+
+        if (mainCollateral <= 0) {
+            return fallbackValue;
+        }
+
+        // Get collateral price from Dolomite
+        uint256 collateralPrice;
+        try dolomiteMargin.getMarketPrice(pricingMarketId) returns (IDolomiteMargin.MonetaryPrice memory p) {
+            collateralPrice = p.value;
+        } catch {
+            return fallbackValue;
+        }
+
+        // Convert collateral to USDC equivalent
+        uint256 collateralValueUSDC = (uint256(mainCollateral) * collateralPrice) / 1e30;
+
+        uint256 gross = vaultBalance + collateralValueUSDC + totalAssetsInOrderly;
+        uint256 debt = borrowDebt < 0 ? uint256(-borrowDebt) : 0;
+
+        if (debt >= gross) return 0;
+        return gross - debt;
+    }
+
     /// @notice Computes leverage ratio normalized to USD values
     function computeLeverageRatio(
         IDolomiteMargin dolomiteMargin,
@@ -184,12 +273,218 @@ library DolomiteLib {
         return ((collateralValueUSDC + totalAssetBorrowed) * 1e18) / collateralValueUSDC;
     }
 
-    /// @notice Builds the 2-step trader path for collateral zap (diBGT -> iBGT -> USDC)
-    /// @dev Public pure to deploy in library bytecode and reduce main contract size
-    function buildZapTradersPath(
+    /// @notice Builds the 2-step trader path for collateral zap via OogaBooga (diBGT -> iBGT -> USDC)
+    /// @dev Public to deploy in library bytecode and reduce main contract size
+    function buildOogaBoogaZapTradersPath(
         address unwrapperTrader,
-        address traderAddress,
-        bytes calldata tradeData
+        address oogaAdapter,
+        address oogaExecutor,
+        address inputToken,
+        uint256 inputAmount,
+        address outputToken,
+        uint256 expectedAmountOut,
+        uint256 minAmountOut,
+        bytes calldata pathDefinition
+    ) public pure returns (IGenericTraderBase.TraderParam[] memory tradersPath) {
+        tradersPath = new IGenericTraderBase.TraderParam[](2);
+
+        tradersPath[0] = IGenericTraderBase.TraderParam({
+            traderType: IGenericTraderBase.TraderType.IsolationModeUnwrapper,
+            makerAccountIndex: 0,
+            trader: unwrapperTrader,
+            tradeData: bytes("")
+        });
+
+        IOogaBoogaRouter.swapTokenInfo memory tokenInfo = IOogaBoogaRouter.swapTokenInfo({
+            inputToken: inputToken,
+            inputAmount: inputAmount,
+            outputToken: outputToken,
+            outputQuote: expectedAmountOut,
+            outputMin: minAmountOut,
+            outputReceiver: oogaAdapter
+        });
+
+        tradersPath[1] = IGenericTraderBase.TraderParam({
+            traderType: IGenericTraderBase.TraderType.ExternalLiquidity,
+            makerAccountIndex: 0,
+            trader: oogaAdapter,
+            tradeData: abi.encode(tokenInfo, pathDefinition, oogaExecutor, 2)
+        });
+    }
+
+    struct RepayWithCollateralParams {
+        IGenericTraderRouter genericTraderRouter;
+        IBorrowPositionRouter borrowPositionRouter;
+        IDepositWithdrawalRouter depositWithdrawalRouter;
+        IDolomiteMargin dolomiteMargin;
+        address unwrapperTrader;
+        address oogaAdapter;
+        address oogaExecutor;
+        address inputToken;
+        address outputToken;
+        address dolomiteIsolationProxy;
+        uint256 dibgtMarketId;
+        uint256 ibgtMarketId;
+        uint256 usdcMarketId;
+        uint256 borrowAccount;
+        uint256 mainAccount;
+        uint256 minAmountOut;
+        uint256 expectedAmountOut;
+    }
+
+    /// @notice Full repay-debt-with-collateral flow: zap collateral + withdraw surplus USDC
+    function executeRepayDebtWithCollateral(
+        RepayWithCollateralParams memory p,
+        int256 collateralBalance,
+        bytes calldata pathDefinition
+    ) public returns (uint256 zapAmount) {
+        if (collateralBalance <= 0) revert Events.NoCollateralToZap();
+        zapAmount = uint256(collateralBalance);
+
+        executeCollateralZap(
+            CollateralZapParams({
+                genericTraderRouter: p.genericTraderRouter,
+                unwrapperTrader: p.unwrapperTrader,
+                oogaAdapter: p.oogaAdapter,
+                oogaExecutor: p.oogaExecutor,
+                inputToken: p.inputToken,
+                outputToken: p.outputToken,
+                zapAmount: zapAmount,
+                minAmountOut: p.minAmountOut,
+                expectedAmountOut: p.expectedAmountOut,
+                dibgtMarketId: p.dibgtMarketId,
+                ibgtMarketId: p.ibgtMarketId,
+                usdcMarketId: p.usdcMarketId,
+                borrowAccount: p.borrowAccount
+            }),
+            pathDefinition
+        );
+
+        if (p.dolomiteIsolationProxy == address(0)) revert Events.ZeroAddress();
+        withdrawSurplusUSDC(
+            p.dolomiteMargin,
+            p.borrowPositionRouter,
+            p.depositWithdrawalRouter,
+            p.dolomiteIsolationProxy,
+            p.dibgtMarketId,
+            p.usdcMarketId,
+            p.borrowAccount,
+            p.mainAccount
+        );
+    }
+
+    struct CollateralZapParams {
+        IGenericTraderRouter genericTraderRouter;
+        address unwrapperTrader;
+        address oogaAdapter;
+        address oogaExecutor;
+        address inputToken;
+        address outputToken;
+        uint256 zapAmount;
+        uint256 minAmountOut;
+        uint256 expectedAmountOut;
+        uint256 dibgtMarketId;
+        uint256 ibgtMarketId;
+        uint256 usdcMarketId;
+        uint256 borrowAccount;
+    }
+
+    /// @notice Executes a full collateral zap: build traders path + swap via GenericTraderRouter
+    /// @dev Public so it's deployed in library bytecode (DELEGATECALL) to reduce main contract size
+    function executeCollateralZap(
+        CollateralZapParams memory p,
+        bytes calldata pathDefinition
+    ) public {
+        IGenericTraderBase.TraderParam[] memory tradersPath = buildOogaBoogaZapTradersPath(
+            p.unwrapperTrader, p.oogaAdapter, p.oogaExecutor,
+            p.inputToken, p.zapAmount, p.outputToken,
+            p.expectedAmountOut, p.minAmountOut, pathDefinition
+        );
+
+        uint256[] memory marketIdsPath = new uint256[](3);
+        marketIdsPath[0] = p.dibgtMarketId;
+        marketIdsPath[1] = p.ibgtMarketId;
+        marketIdsPath[2] = p.usdcMarketId;
+
+        p.genericTraderRouter.swapExactInputForOutput(
+            p.dibgtMarketId,
+            IGenericTraderProxyV2.SwapExactInputForOutputParams({
+                accountNumber: p.borrowAccount,
+                marketIdsPath: marketIdsPath,
+                inputAmountWei: p.zapAmount,
+                minOutputAmountWei: p.minAmountOut,
+                tradersPath: tradersPath,
+                makerAccounts: new IDolomiteMargin.AccountInfo[](0),
+                userConfig: IGenericTraderProxyV2.UserConfig({
+                    deadline: block.timestamp + DiracConstants.SWAP_DEADLINE_BUFFER,
+                    balanceCheckFlag: AccountBalanceLib.BalanceCheckFlag.Both,
+                    eventType: IGenericTraderProxyV2.EventEmissionType.None
+                })
+            })
+        );
+    }
+
+    /// @notice Reads USDC surplus from isolation proxy and withdraws it
+    /// @dev Public so it's deployed in library bytecode (DELEGATECALL) to reduce main contract size
+    function withdrawSurplusUSDC(
+        IDolomiteMargin dolomiteMargin,
+        IBorrowPositionRouter borrowPositionRouter,
+        IDepositWithdrawalRouter depositWithdrawalRouter,
+        address isolationProxy,
+        uint256 dibgtMarketId,
+        uint256 usdcMarketId,
+        uint256 borrowAccount,
+        uint256 mainAccount
+    ) public {
+        IDolomiteMargin.Wei memory surplusWei = dolomiteMargin.getAccountWei(
+            IDolomiteMargin.AccountInfo({ owner: isolationProxy, number: borrowAccount }),
+            usdcMarketId
+        );
+
+        if (surplusWei.sign && surplusWei.value > 0) {
+            borrowPositionRouter.transferBetweenAccounts(
+                dibgtMarketId,
+                borrowAccount,
+                mainAccount,
+                usdcMarketId,
+                surplusWei.value,
+                IBorrowPositionRouter.BalanceCheckFlag.None
+            );
+
+            depositWithdrawalRouter.withdrawWei(
+                0,
+                mainAccount,
+                usdcMarketId,
+                surplusWei.value,
+                IDepositWithdrawalRouter.EventFlag.None
+            );
+        }
+    }
+
+    // ======================== Odos ========================
+
+    struct RepayWithCollateralOdosParams {
+        IGenericTraderRouter genericTraderRouter;
+        IBorrowPositionRouter borrowPositionRouter;
+        IDepositWithdrawalRouter depositWithdrawalRouter;
+        IDolomiteMargin dolomiteMargin;
+        address unwrapperTrader;
+        address odosTrader;
+        address dolomiteIsolationProxy;
+        uint256 dibgtMarketId;
+        uint256 ibgtMarketId;
+        uint256 usdcMarketId;
+        uint256 borrowAccount;
+        uint256 mainAccount;
+        uint256 minAmountOut;
+    }
+
+    /// @notice Builds the 2-step trader path for collateral zap via Odos (diBGT -> iBGT -> USDC)
+    function buildOdosZapTradersPath(
+        address unwrapperTrader,
+        address odosTrader,
+        uint256 minAmountOut,
+        bytes calldata odosOrderData
     ) public pure returns (IGenericTraderBase.TraderParam[] memory tradersPath) {
         tradersPath = new IGenericTraderBase.TraderParam[](2);
 
@@ -203,9 +498,66 @@ library DolomiteLib {
         tradersPath[1] = IGenericTraderBase.TraderParam({
             traderType: IGenericTraderBase.TraderType.ExternalLiquidity,
             makerAccountIndex: 0,
-            trader: traderAddress,
-            tradeData: tradeData
+            trader: odosTrader,
+            tradeData: abi.encode(minAmountOut, odosOrderData)
         });
+    }
+
+    /// @notice Executes a full collateral zap via Odos: build traders path + swap via GenericTraderRouter
+    function executeCollateralZapOdos(
+        RepayWithCollateralOdosParams memory p,
+        uint256 zapAmount,
+        bytes calldata odosOrderData
+    ) public {
+        IGenericTraderBase.TraderParam[] memory tradersPath = buildOdosZapTradersPath(
+            p.unwrapperTrader, p.odosTrader, p.minAmountOut, odosOrderData
+        );
+
+        uint256[] memory marketIdsPath = new uint256[](3);
+        marketIdsPath[0] = p.dibgtMarketId;
+        marketIdsPath[1] = p.ibgtMarketId;
+        marketIdsPath[2] = p.usdcMarketId;
+
+        p.genericTraderRouter.swapExactInputForOutput(
+            p.dibgtMarketId,
+            IGenericTraderProxyV2.SwapExactInputForOutputParams({
+                accountNumber: p.borrowAccount,
+                marketIdsPath: marketIdsPath,
+                inputAmountWei: zapAmount,
+                minOutputAmountWei: p.minAmountOut,
+                tradersPath: tradersPath,
+                makerAccounts: new IDolomiteMargin.AccountInfo[](0),
+                userConfig: IGenericTraderProxyV2.UserConfig({
+                    deadline: block.timestamp + DiracConstants.SWAP_DEADLINE_BUFFER,
+                    balanceCheckFlag: AccountBalanceLib.BalanceCheckFlag.Both,
+                    eventType: IGenericTraderProxyV2.EventEmissionType.None
+                })
+            })
+        );
+    }
+
+    /// @notice Full repay-debt-with-collateral flow via Odos: zap collateral + withdraw surplus USDC
+    function executeRepayDebtWithCollateralOdos(
+        RepayWithCollateralOdosParams memory p,
+        int256 collateralBalance,
+        bytes calldata odosOrderData
+    ) public returns (uint256 zapAmount) {
+        if (collateralBalance <= 0) revert Events.NoCollateralToZap();
+        zapAmount = uint256(collateralBalance);
+
+        executeCollateralZapOdos(p, zapAmount, odosOrderData);
+
+        if (p.dolomiteIsolationProxy == address(0)) revert Events.ZeroAddress();
+        withdrawSurplusUSDC(
+            p.dolomiteMargin,
+            p.borrowPositionRouter,
+            p.depositWithdrawalRouter,
+            p.dolomiteIsolationProxy,
+            p.dibgtMarketId,
+            p.usdcMarketId,
+            p.borrowAccount,
+            p.mainAccount
+        );
     }
 
 }

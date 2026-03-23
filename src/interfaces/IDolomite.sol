@@ -33,6 +33,33 @@ interface IDolomiteMargin {
     ) external view returns (address);
 
     function getMarketPrice(uint256 marketId) external view returns (MonetaryPrice memory);
+
+    // Non-isolate operate() types
+    enum AssetDenomination { Wei, Par }
+    enum AssetReference { Delta, Target }
+    enum ActionType { Deposit, Withdraw, Transfer, Buy, Sell, Trade, Liquidate, Vaporize, Call }
+
+    struct AssetAmount {
+        bool sign;
+        AssetDenomination denomination;
+        AssetReference ref;
+        uint256 value;
+    }
+
+    struct ActionArgs {
+        ActionType actionType;
+        uint256 accountId;
+        AssetAmount amount;
+        uint256 primaryMarketId;
+        uint256 secondaryMarketId;
+        address otherAddress;
+        uint256 otherAccountId;
+        bytes data;
+    }
+
+    function operate(AccountInfo[] calldata accounts, ActionArgs[] calldata actions) external;
+
+    function getMarketIdByTokenAddress(address token) external view returns (uint256);
 }
 
 interface IDepositWithdrawalRouter {
@@ -170,6 +197,17 @@ interface IGenericTraderProxyV2 {
         IGenericTraderBase.TraderParam[] tradersPath;
         IDolomiteMargin.AccountInfo[] makerAccounts;
         UserConfig userConfig;
+    }
+}
+
+interface IOogaBoogaRouter {
+    struct swapTokenInfo {
+        address inputToken;
+        uint256 inputAmount;
+        address outputToken;
+        uint256 outputQuote;
+        uint256 outputMin;
+        address outputReceiver;
     }
 }
 
