@@ -8,6 +8,7 @@ import {IVault, VaultTypes} from "../src/interfaces/IOrderly.sol";
 import {IKXRouter} from "../src/interfaces/IKXRouter.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Events} from "../src/events/Events.sol";
+import {Data} from "../src/data/Data.sol";
 import {
     TransparentUpgradeableProxy
 } from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
@@ -81,12 +82,28 @@ contract DiracHoneyPotV1Test is Test {
 
         implementation = new DiracHoneyPotV1();
 
-        bytes memory initData = abi.encodeWithSelector(
-            DiracHoneyPotV1.initialize.selector,
-            orderlyVault, // Orderly vault address
-            iBGT, // Collateral asset (iBGT)
-            USDC, // Borrow asset (USDC)
-            IERC20(USDC) // Deposit asset (USDC) - what users deposit!
+        Data.VaultConfig memory config = Data.VaultConfig({
+            name: "Dirac Honeypot Perpetual Vault",
+            symbol: "DHPV",
+            assetDeposit: USDC,
+            collateralAsset: iBGT,
+            borrowAsset: USDC,
+            dolomiteMargin: DOLOMITE_MARGIN,
+            depositWithdrawalRouter: 0xf8b2c637A68cF6A17b1DF9F8992EeBeFf63d2dFf,
+            borrowPositionRouter: 0xF579b345cdA0860668b857De10ABD62442133D0F,
+            genericTraderRouter: 0x7b61CbA306CfdB02493b94757143132B1b72Bc6b,
+            kxRouter: KODIAK_ROUTER,
+            collateralMarketId: 38,
+            borrowMarketId: 2,
+            pricingMarketId: 34,
+            isIsolationMode: true,
+            isolationMarketId: 38,
+            orderlyVault: orderlyVault
+        });
+
+        bytes memory initData = abi.encodeCall(
+            DiracHoneyPotV1.initialize,
+            (config)
         );
 
         TransparentUpgradeableProxy proxy = new TransparentUpgradeableProxy(
@@ -569,7 +586,7 @@ contract DiracHoneyPotV1Test is Test {
         vm.stopPrank();
 
         // Mirror the contract's USD-based leverage calculation
-        uint256 ibgtPrice = IDolomiteMargin(DOLOMITE_MARGIN).getMarketPrice(34).value;
+        uint256 ibgtPrice = IDolomiteMargin(DOLOMITE_MARGIN).getMarketPrice(vault.pricingMarketId()).value;
         uint256 collateralValueUSDC = (collateral * ibgtPrice) / 1e30;
         uint256 expected = ((collateralValueUSDC + borrowed) * 1e18) / collateralValueUSDC;
 
