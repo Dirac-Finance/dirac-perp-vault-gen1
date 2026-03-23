@@ -35,7 +35,8 @@ contract DeployDirac is Script{
         //deploy(); // 0x153C9c329C2a2AEc9935c97A7AeFE6763eA5aF79
 
         //address vault =  0x18911Ea60B532888b9F9cfe8F65b61C051f3D0b2;
-        address vault = 0x5F1b421f0aa32855bfA19B1ebC295F727D66ec12; 
+        //address vault = 0x5F1b421f0aa32855bfA19B1ebC295F727D66ec12;
+        address vault = 0x2585DD5a8fC0F868a2a1458B3520FE7B66E244A9;
 
         //revertUpgrade(vault, 0x1642584e29f4fd794ADC93D37c9565cdA68913E8);
         // Step 1: Withdraw collateral from main account
@@ -67,18 +68,7 @@ contract DeployDirac is Script{
         //repayDebtToDolomite(vault, 0);
         //withdrawCollateralFromDolomite(vault, 34 ether);
         //claimRewardsFromDolomite(vault, proxy)
-        /*
-        bytes32  brokerHash_ = keccak256(abi.encodePacked("honeypot"));
-        console.log("brokerHash: ");
-        console.logBytes32(brokerHash_);
-
-        VaultTypes.VaultDelegate memory  data = VaultTypes.VaultDelegate({
-            brokerHash: brokerHash_,
-            delegateSigner: address(0xacD8B8DF59BA4b7c8d69617400c0EA61e3704cFa)
-        });
-
-        delegate(vault, data);
-        */
+        //addOperator(vault, 0x22F739E78BC67A5dc3222e97b7f01062e3e5869f);
 
         //upgrade(vault);
 
@@ -119,7 +109,8 @@ contract DeployDirac is Script{
         withdrawToContract(vault, withdraw);
 
         */
-        //startTradeCycle(vault, 30 days );
+        //startTradeCycle(vault, 1000 days );
+        setDolomiteIsolationProxy(vault, 0x59f89075F2eFFe734e2e28890b1d7Bfb16b3Eb70);
 
         //requestToEndTradeCycle(vault);
         //endTradeCycle(vault);
@@ -135,7 +126,7 @@ contract DeployDirac is Script{
         uint256 minAmountOut_ = 17797990; // TODO: set slippage protection
         uint256 expectedAmountOut_ = 18161215; // TODO: set expected output from OogaBooga quote
         //repayDebtWithCollateral(vault, minAmountOut_, expectedAmountOut_, pathDefinition_);
-        withdraw(vault, 18892410);
+        //withdraw(vault, 18892410);
 
         //requestToEndTradeCycle(vault);
         //endTradeCycle(vault);
@@ -165,14 +156,29 @@ contract DeployDirac is Script{
         console.log("Implementation:");
         console.logAddress(address(implementation));
 
+        // Berachain isolate mode config (legacy)
+        Data.VaultConfig memory config = Data.VaultConfig({
+            name: "Dirac Honeypot Perpetual Vault",
+            symbol: "DHPV",
+            assetDeposit: address(_assetDeposit),
+            collateralAsset: _collateralAsset,
+            borrowAsset: _borrowAsset,
+            dolomiteMargin: 0x003Ca23Fd5F0ca87D01F6eC6CD14A8AE60c2b97D,
+            depositWithdrawalRouter: 0xf8b2c637A68cF6A17b1DF9F8992EeBeFf63d2dFf,
+            borrowPositionRouter: 0xF579b345cdA0860668b857De10ABD62442133D0F,
+            genericTraderRouter: 0x7b61CbA306CfdB02493b94757143132B1b72Bc6b,
+            kxRouter: 0x43Dac637c4383f91B4368041E7A8687da3806Cae,
+            collateralMarketId: 38,
+            borrowMarketId: 2,
+            pricingMarketId: 34,
+            isIsolationMode: true,
+            isolationMarketId: 38,
+            orderlyVault: _ivault
+        });
+
         bytes memory initData = abi.encodeCall(
             DiracHoneyPotV1.initialize,
-            (
-                _ivault,
-                _collateralAsset,
-                _borrowAsset,
-                _assetDeposit
-            )
+            (config)
         );
 
         TransparentUpgradeableProxy proxy = new TransparentUpgradeableProxy(
@@ -193,8 +199,8 @@ contract DeployDirac is Script{
         vm.stopBroadcast();
     }
 
-    function getVault(address vault) internal pure returns (DiracUp) {
-        return DiracUp(payable(vault));
+    function getVault(address vault) internal pure returns (DiracHoneyPotV1) {
+        return DiracHoneyPotV1(payable(vault));
     }
 
     function upgrade(address proxyAddress) public {
@@ -413,7 +419,7 @@ contract DeployDirac is Script{
     }
 
     function readAllVariables(address vault) public {
-        DiracUp v = getVault(vault);
+        DiracHoneyPotV1 v = getVault(vault);
 
         console.log("============================================");
         console.log("=== ALL STATE VARIABLES ON-CHAIN ===");
@@ -464,11 +470,15 @@ contract DeployDirac is Script{
         console.log("rewardToken:");
         console.logAddress(address(v.rewardToken()));
 
-        // === Dolomite Constants ===
-        console.log("\n--- Dolomite Constants ---");
-        console.log("DIBGT_UNWRAPPER_TRADER:");
-        console.logAddress(v.DIBGT_UNWRAPPER_TRADER());
-        _readImplConstants();
+        // === Dolomite Config (storage) ===
+        console.log("\n--- Dolomite Config ---");
+        console.log("dolomiteMargin:");
+        console.logAddress(address(v.dolomiteMargin()));
+        console.log("isIsolationMode:", v.isIsolationMode());
+        console.log("collateralMarketId:", v.collateralMarketId());
+        console.log("borrowMarketId:", v.borrowMarketId());
+        console.log("pricingMarketId:", v.pricingMarketId());
+        console.log("isolationMarketId:", v.isolationMarketId());
 
         // === Dolomite Live Balances ===
         console.log("\n--- Dolomite Live Balances ---");
@@ -528,33 +538,30 @@ contract DeployDirac is Script{
     }
 
     function borrowHalfCollateral(address vault) public {
-        IDolomiteMargin dolomite = IDolomiteMargin(0x003Ca23Fd5F0ca87D01F6eC6CD14A8AE60c2b97D);
+        DiracHoneyPotV1 v = getVault(vault);
+        IDolomiteMargin dolomite = v.dolomiteMargin();
 
         // Get collateral amount
-        (int256 collateral, ) = getVault(vault).getMainAccountBalanceFromDolomite();
+        (int256 collateral, ) = v.getMainAccountBalanceFromDolomite();
         if (collateral <= 0) {
             console.log("No collateral to borrow against");
             return;
         }
 
-        // Get prices: diBGT (marketId 38) and USDC (marketId 2)
-        // MonetaryPrice.value = USD price in (36 - tokenDecimals) precision
-        // diBGT: 18 decimals -> price in 1e18
-        // USDC: 6 decimals -> price in 1e30
-        uint256 dibgtPrice = dolomite.getMarketPrice(38).value;
-        uint256 usdcPrice = dolomite.getMarketPrice(2).value;
+        uint256 collateralMktId = v.isIsolationMode() ? v.isolationMarketId() : v.collateralMarketId();
+        uint256 borrowMktId = v.borrowMarketId();
 
-        // diBGT price in 1e18 precision (36 - 18 decimals)
-        // USDC price in 1e30 precision (36 - 6 decimals)
-        // Result in USDC raw units (6 decimals): collateral * dibgtPrice / usdcPrice
+        uint256 collateralPrice = dolomite.getMarketPrice(collateralMktId).value;
+        uint256 borrowPrice = dolomite.getMarketPrice(borrowMktId).value;
+
         // 40% of collateral value
-        uint256 borrowUSDC = (uint256(collateral) * dibgtPrice * 40) / (100 * usdcPrice);
+        uint256 borrowUSDC = (uint256(collateral) * collateralPrice * 40) / (100 * borrowPrice);
 
         console.log("=== Borrow Half Collateral ===");
-        console.log("diBGT price (1e18):", dibgtPrice);
-        console.log("USDC price (1e30):", usdcPrice);
-        console.log("Collateral (diBGT):", uint256(collateral));
-        console.log("Borrow amount (USDC):", borrowUSDC);
+        console.log("Collateral price:", collateralPrice);
+        console.log("Borrow price:", borrowPrice);
+        console.log("Collateral amount:", uint256(collateral));
+        console.log("Borrow amount:", borrowUSDC);
 
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         vm.startBroadcast(deployerPrivateKey);
@@ -593,7 +600,7 @@ contract DeployDirac is Script{
     }
 
     function debugVaultState(address vault) public {
-        DiracUp v = getVault(vault);
+        DiracHoneyPotV1 v = getVault(vault);
 
         // Check trade cycle status
         uint256 cycleId = v.currentTradeCycleId();
@@ -691,7 +698,7 @@ contract DeployDirac is Script{
     }
 
     function getCycleHistory(address vault, uint256 cycleId) public {
-        DiracUp v = getVault(vault);
+        DiracHoneyPotV1 v = getVault(vault);
         Data.Position[] memory positions = v.getCyclePositions(cycleId);
 
         string[8] memory opNames = [
@@ -718,7 +725,7 @@ contract DeployDirac is Script{
     }
 
     function getAllowedTraders(address vault) public {
-        DiracUp v = getVault(vault);
+        DiracHoneyPotV1 v = getVault(vault);
         console.log("=== Allowed Traders Check ===");
 
         address[5] memory traders = [

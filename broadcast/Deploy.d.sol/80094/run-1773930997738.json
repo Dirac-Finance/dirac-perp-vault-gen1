@@ -1,0 +1,52 @@
+{
+  "transactions": [
+    {
+      "hash": "0x14365284437860d2c2685d309bbd5ff4661689bd9fbcc28e931db0954bc5868f",
+      "transactionType": "CALL",
+      "contractName": null,
+      "contractAddress": "0x2585dd5a8fc0f868a2a1458b3520fe7b66e244a9",
+      "function": "setDolomiteIsolationProxy(address)",
+      "arguments": [
+        "0x59f89075F2eFFe734e2e28890b1d7Bfb16b3Eb70"
+      ],
+      "transaction": {
+        "from": "0x0abd4e52e8f7e2c936c495002ea91393b1d7f573",
+        "to": "0x2585dd5a8fc0f868a2a1458b3520fe7b66e244a9",
+        "gas": "0x11519",
+        "value": "0x0",
+        "input": "0x03c1154500000000000000000000000059f89075f2effe734e2e28890b1d7bfb16b3eb70",
+        "nonce": "0x4b",
+        "chainId": "0x138de"
+      },
+      "additionalContracts": [],
+      "isFixedGasLimit": false
+    }
+  ],
+  "receipts": [
+    {
+      "status": "0x1",
+      "cumulativeGasUsed": "0xcd55d",
+      "logs": [],
+      "logsBloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "type": "0x2",
+      "transactionHash": "0x14365284437860d2c2685d309bbd5ff4661689bd9fbcc28e931db0954bc5868f",
+      "transactionIndex": "0x3",
+      "blockHash": "0x304c96fbfa19a428501c83474d865d831a66f0179e1345b3f3f9c23a7982881d",
+      "blockNumber": "0x119a61b",
+      "gasUsed": "0xc89e",
+      "effectiveGasPrice": "0xa0",
+      "from": "0x0abd4e52e8f7e2c936c495002ea91393b1d7f573",
+      "to": "0x2585dd5a8fc0f868a2a1458b3520fe7b66e244a9",
+      "contractAddress": null
+    }
+  ],
+  "libraries": [
+    "src/libraries/DolomiteLib.sol:DolomiteLib:0xa5c02EA60107f3388984C1A62a4be4c0942A6B14",
+    "src/libraries/SwapLib.sol:SwapLib:0xBDfa234cD3e53E0c1e898D5C26de3a5f5e559e49"
+  ],
+  "pending": [],
+  "returns": {},
+  "timestamp": 1773930997738,
+  "chain": 80094,
+  "commit": "c787679"
+}
