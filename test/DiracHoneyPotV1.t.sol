@@ -3,9 +3,9 @@ pragma solidity ^0.8.10;
 
 import {Test, console} from "forge-std/Test.sol";
 import {DiracHoneyPotV1} from "../src/contracts/DiracHoneyPotV1.sol";
+import {FeeAdmin} from "../src/contracts/FeeAdmin.sol";
 import {IDolomiteMargin, IDolomiteIsolationModeToken} from "../src/interfaces/IDolomite.sol";
 import {IVault, VaultTypes} from "../src/interfaces/IOrderly.sol";
-import {IKXRouter} from "../src/interfaces/IKXRouter.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Events} from "../src/events/Events.sol";
 import {Data} from "../src/data/Data.sol";
@@ -25,6 +25,7 @@ import {
 contract DiracHoneyPotV1Test is Test {
     DiracHoneyPotV1 public vault;
     DiracHoneyPotV1 public implementation;
+    FeeAdmin public feeAdmin;
 
     address public constant DOLOMITE_MARGIN =
         0x003Ca23Fd5F0ca87D01F6eC6CD14A8AE60c2b97D;
@@ -77,9 +78,12 @@ contract DiracHoneyPotV1Test is Test {
         orderlyVault = address(new MockOrderlyVault());
         console.log("Orderly Vault (mock):", orderlyVault);
 
-        // Deploy vault with transparent proxy
+        // Deploy FeeAdmin
         vm.startPrank(admin);
 
+        feeAdmin = new FeeAdmin(admin);
+
+        // Deploy vault with transparent proxy
         implementation = new DiracHoneyPotV1();
 
         Data.VaultConfig memory config = Data.VaultConfig({
@@ -98,7 +102,18 @@ contract DiracHoneyPotV1Test is Test {
             pricingMarketId: 34,
             isIsolationMode: true,
             isolationMarketId: 38,
-            orderlyVault: orderlyVault
+            orderlyVault: orderlyVault,
+            lendingProtocol: Data.LendingProtocol.DOLOMITE,
+            morpho: address(0),
+            morphoOracle: address(0),
+            morphoIrm: address(0),
+            morphoLltv: 0,
+            dolomiteSwapRouter: Data.DolomiteSwapRouter.OOGA_BOOGA,
+            performanceFeeBps: 0,
+            managementFeeBps: 0,
+            feeRecipient: address(0),
+            rebalancingThresholdBps: 0,
+            fundingFilterBps: int256(0)
         });
 
         bytes memory initData = abi.encodeCall(
@@ -112,6 +127,15 @@ contract DiracHoneyPotV1Test is Test {
             initData
         );
         vault = DiracHoneyPotV1(payable(address(proxy)));
+
+        // Set fee config in FeeAdmin
+        feeAdmin.setFeeConfig(address(vault), FeeAdmin.FeeConfig({
+            performanceFeeBps: config.performanceFeeBps,
+            managementFeeBps: config.managementFeeBps,
+            feeRecipient: config.feeRecipient,
+            rebalancingThresholdBps: config.rebalancingThresholdBps,
+            fundingFilterBps: config.fundingFilterBps
+        }));
 
         // Grant operator role
         vault.grantRole(vault.OPERATOR_ROLE(), operator);
@@ -286,19 +310,6 @@ contract DiracHoneyPotV1Test is Test {
         uint256 usdcToSwap = userDepositAmount; // Swap all deposited USDC
         uint256 minIbgtOut = 9000 ether; // Expect ~9000 iBGT (assuming some slippage)
 
-        // Mock swap data (in production, this would be real Kodiak path)
-        IKXRouter.SwapData memory swapData = IKXRouter.SwapData({
-            router: KODIAK_ROUTER,
-            data: ""
-        });
-
-        IKXRouter.FeeData memory feeData = IKXRouter.FeeData({
-            feeQuote: 0,
-            surplusFeeBps: 0,
-            refCode: 0,
-            referrerFeeBps: 0
-        });
-
         // Mock the swap result by dealing iBGT
         uint256 ibgtReceived = 9500 ether; // Simulated swap output
         deal(iBGT, address(vault), ibgtReceived);
@@ -313,7 +324,7 @@ contract DiracHoneyPotV1Test is Test {
         vm.expectEmit(true, true, true, true);
         emit CollateralSupplied(ibgtReceived);
 
-        vault.supplyCollateralToDolomite(ibgtReceived);
+        vault.supplyCollateral(ibgtReceived);
 
         console.log(
             "Step 4: Supplied",
@@ -331,7 +342,7 @@ contract DiracHoneyPotV1Test is Test {
         vm.expectEmit(true, true, true, true);
         emit AssetBorrowed(borrowAmount);
 
-        vault.borrowAssetFromDolomite(borrowAmount);
+        vault.borrow(borrowAmount);
 
         console.log(
             "Step 5: Borrowed",
@@ -368,17 +379,13 @@ contract DiracHoneyPotV1Test is Test {
         uint256 leverageRatio = vault.getLeverageRatio();
         console.log("Leverage Ratio:", leverageRatio / 1e16, "x"); // Convert to readable format
 
-        (uint256 collateral, uint256 borrowed) = vault.getDolomitePosition();
+        (uint256 collateral, uint256 borrowed) = vault.getPosition(true);
         console.log("Collateral in Dolomite:", collateral / 1e18, "iBGT");
         console.log("Debt in Dolomite:", borrowed / 1e6, "USDC");
 
-        (int256 collateralInBorrow, int256 debtInBorrow) = vault
-            .getDebtAccountBalanceFromDolomite();
-        console.log(
-            "Borrow Account Collateral:",
-            uint256(collateralInBorrow) / 1e18
-        );
-        console.log("Borrow Account Debt:", uint256(-debtInBorrow) / 1e6);
+        (uint256 collateralInBorrow, uint256 debtInBorrow) = vault.getPosition(false);
+        console.log("Borrow Account Collateral:", collateralInBorrow / 1e18);
+        console.log("Borrow Account Debt:", debtInBorrow / 1e6);
 
         // Assertions
         assertGt(leverageRatio, 1e18, "Should be leveraged (>1x)");
@@ -416,10 +423,10 @@ contract DiracHoneyPotV1Test is Test {
         // Simulate strategy: swap, supply, borrow
         uint256 ibgtAmount = 9500 ether;
         deal(iBGT, address(vault), ibgtAmount);
-        vault.supplyCollateralToDolomite(ibgtAmount);
+        vault.supplyCollateral(ibgtAmount);
 
         uint256 borrowAmount = 5 * 1e6; // 5 USDC - minimal amount to avoid LTV limits
-        vault.borrowAssetFromDolomite(borrowAmount);
+        vault.borrow(borrowAmount);
 
         console.log("Position opened with", borrowAmount / 1e6, "USDC debt");
 
@@ -428,7 +435,7 @@ contract DiracHoneyPotV1Test is Test {
         // Fetch isolation proxy created by Dolomite and set it on vault
         address proxyAddr = IDolomiteIsolationModeToken(diBGT).getVaultByAccount(address(vault));
         vm.prank(admin);
-        vault.setDolomiteIsolationProxy(proxyAddr);
+        vault.setDolomiteAddresses(address(0), address(0), address(0), address(0), proxyAddr);
 
         vm.startPrank(operator);
 
@@ -439,7 +446,7 @@ contract DiracHoneyPotV1Test is Test {
         deal(USDC, address(vault), repayAmount); // 6 decimals
 
         // Step 2: Repay debt (also withdraws collateral internally)
-        vault.repayDebtToDolomite(0); // 0 = auto-calculate with buffer
+        vault.repayDebt(0); // 0 = auto-calculate with buffer
 
         console.log("Debt repaid and collateral withdrawn");
         assertEq(vault.totalAssetBorrowed(), 0);
@@ -493,13 +500,13 @@ contract DiracHoneyPotV1Test is Test {
 
         uint256 balanceBefore = IERC20(iBGT).balanceOf(address(vault));
 
-        vault.supplyCollateralToDolomite(ibgtAmount);
+        vault.supplyCollateral(ibgtAmount);
 
         assertEq(vault.totalCollateralDeposited(), ibgtAmount);
         assertEq(IERC20(iBGT).balanceOf(address(vault)), 0);
 
         // Verify Dolomite account balance
-        (int256 collateral, ) = vault.getMainAccountBalanceFromDolomite();
+        (uint256 collateral, ) = vault.getPosition(true);
         assertGt(collateral, 0, "No collateral in Dolomite");
 
         vm.stopPrank();
@@ -516,18 +523,18 @@ contract DiracHoneyPotV1Test is Test {
 
         vm.startPrank(operator);
 
-        vault.supplyCollateralToDolomite(collateralAmount);
+        vault.supplyCollateral(collateralAmount);
 
         uint256 usdcBefore = IERC20(USDC).balanceOf(address(vault));
 
-        vault.borrowAssetFromDolomite(borrowAmount);
+        vault.borrow(borrowAmount);
 
         assertEq(vault.totalAssetBorrowed(), borrowAmount);
         assertGt(IERC20(USDC).balanceOf(address(vault)), usdcBefore);
 
         // Check borrow account has debt
-        (, int256 debt) = vault.getDebtAccountBalanceFromDolomite();
-        assertLt(debt, 0, "Should have debt in borrow account");
+        (, uint256 debt) = vault.getPosition(false);
+        assertGt(debt, 0, "Should have debt in borrow account");
 
         vm.stopPrank();
     }
@@ -544,15 +551,15 @@ contract DiracHoneyPotV1Test is Test {
 
         vm.startPrank(operator);
 
-        vault.supplyCollateralToDolomite(collateralAmount);
-        vault.borrowAssetFromDolomite(borrowAmount);
+        vault.supplyCollateral(collateralAmount);
+        vault.borrow(borrowAmount);
 
         vm.stopPrank();
 
         // Fetch isolation proxy created by Dolomite and set it on vault
         address proxyAddr = IDolomiteIsolationModeToken(diBGT).getVaultByAccount(address(vault));
         vm.prank(admin);
-        vault.setDolomiteIsolationProxy(proxyAddr);
+        vault.setDolomiteAddresses(address(0), address(0), address(0), address(0), proxyAddr);
 
         vm.startPrank(operator);
 
@@ -560,7 +567,7 @@ contract DiracHoneyPotV1Test is Test {
         uint256 repayAmount = borrowAmount + (borrowAmount * 10) / 100;
         deal(USDC, address(vault), repayAmount); // 6 decimals
 
-        vault.repayDebtToDolomite(0);
+        vault.repayDebt(0);
 
         assertEq(vault.totalAssetBorrowed(), 0);
         assertEq(vault.totalCollateralDeposited(), 0);
@@ -581,8 +588,8 @@ contract DiracHoneyPotV1Test is Test {
         vault.startTradeCycle(1 days);
 
         vm.startPrank(operator);
-        vault.supplyCollateralToDolomite(collateral);
-        vault.borrowAssetFromDolomite(borrowed);
+        vault.supplyCollateral(collateral);
+        vault.borrow(borrowed);
         vm.stopPrank();
 
         // Mirror the contract's USD-based leverage calculation
@@ -604,11 +611,11 @@ contract DiracHoneyPotV1Test is Test {
         vault.startTradeCycle(1 days);
 
         vm.startPrank(operator);
-        vault.supplyCollateralToDolomite(1000 ether);
-        vault.borrowAssetFromDolomite(5 * 1e6); // 5 USDC - minimal to avoid LTV limits
+        vault.supplyCollateral(1000 ether);
+        vault.borrow(5 * 1e6); // 5 USDC - minimal to avoid LTV limits
 
         vm.expectRevert(Events.DebtExists.selector);
-        vault.withdrawCollateralFromDolomite(1000 ether);
+        vault.withdrawCollateral(1000 ether);
 
         vm.stopPrank();
     }
@@ -621,7 +628,7 @@ contract DiracHoneyPotV1Test is Test {
 
         vm.prank(user1);
         vm.expectRevert();
-        vault.supplyCollateralToDolomite(100 ether);
+        vault.supplyCollateral(100 ether);
     }
 
     function test_RevertWhen_SupplyZeroCollateral() public {
@@ -630,7 +637,7 @@ contract DiracHoneyPotV1Test is Test {
 
         vm.prank(operator);
         vm.expectRevert(Events.ZeroAmount.selector);
-        vault.supplyCollateralToDolomite(0);
+        vault.supplyCollateral(0);
     }
 
     // ============================================
@@ -641,8 +648,8 @@ contract DiracHoneyPotV1Test is Test {
         deal(iBGT, address(vault), 100 ether);
         deal(USDC, address(vault), 1000e6);
 
-        (uint256 ibgtBal, uint256 usdcBal, uint256 assetBal) = vault
-            .getContractBalances();
+        uint256 ibgtBal = IERC20(iBGT).balanceOf(address(vault));
+        uint256 usdcBal = IERC20(USDC).balanceOf(address(vault));
 
         assertEq(ibgtBal, 100 ether);
         assertEq(usdcBal, 1000e6);
@@ -655,11 +662,11 @@ contract DiracHoneyPotV1Test is Test {
         vault.startTradeCycle(1 days);
 
         vm.startPrank(operator);
-        vault.supplyCollateralToDolomite(1000 ether);
-        vault.borrowAssetFromDolomite(5 * 1e6); // 5 USDC
+        vault.supplyCollateral(1000 ether);
+        vault.borrow(5 * 1e6); // 5 USDC
         vm.stopPrank();
 
-        (uint256 collateral, uint256 borrowed) = vault.getDolomitePosition();
+        (uint256 collateral, uint256 borrowed) = vault.getPosition(true);
 
         assertEq(collateral, 1000 ether);
         assertEq(borrowed, 5 * 1e6);
@@ -727,19 +734,6 @@ contract DiracHoneyPotV1Test is Test {
 
         vm.startPrank(operator);
 
-        // Prepare swap parameters
-        IKXRouter.SwapData memory swapData = IKXRouter.SwapData({
-            router: KODIAK_ROUTER,
-            data: "" // In production, this would contain the actual swap path
-        });
-
-        IKXRouter.FeeData memory feeData = IKXRouter.FeeData({
-            feeQuote: 0,
-            surplusFeeBps: 0,
-            refCode: 0,
-            referrerFeeBps: 0
-        });
-
         uint256 minIbgtOut = 900 ether; // Minimum 900 iBGT expected
 
         // Record balances before swap
@@ -775,34 +769,20 @@ contract DiracHoneyPotV1Test is Test {
         vm.prank(admin);
         vault.startTradeCycle(1 days);
 
-        IKXRouter.SwapData memory swapData = IKXRouter.SwapData({
-            router: KODIAK_ROUTER,
-            data: ""
-        });
-
-        IKXRouter.FeeData memory feeData = IKXRouter.FeeData({
-            feeQuote: 0,
-            surplusFeeBps: 0,
-            refCode: 0,
-            referrerFeeBps: 0
-        });
-
         // User1 (non-operator) tries to swap
         vm.prank(user1);
         vm.expectRevert();
-        vault.swapKodiak(
+        vault.swap(
             USDC,
-            false,
             swapAmount,
             iBGT,
-            false,
             900 ether,
-            swapData,
-            feeData
+            KODIAK_ROUTER,
+            ""
         );
     }
 
-    function test_SwapKodiakIBGTToUSDC() public {
+    function test_SwapIBGTToUSDC() public {
         uint256 swapAmount = 100 ether; // 100 iBGT
 
         // Setup: Give vault iBGT
@@ -812,18 +792,6 @@ contract DiracHoneyPotV1Test is Test {
         vault.startTradeCycle(1 days);
 
         vm.startPrank(operator);
-
-        IKXRouter.SwapData memory swapData = IKXRouter.SwapData({
-            router: KODIAK_ROUTER,
-            data: ""
-        });
-
-        IKXRouter.FeeData memory feeData = IKXRouter.FeeData({
-            feeQuote: 0,
-            surplusFeeBps: 0,
-            refCode: 0,
-            referrerFeeBps: 0
-        });
 
         uint256 minUsdcOut = 90e6; // Minimum 90 USDC expected
 
@@ -848,7 +816,7 @@ contract DiracHoneyPotV1Test is Test {
         vm.stopPrank();
     }
 
-    function test_SwapKodiakWithSlippageProtection() public {
+    function test_SwapWithSlippageProtection() public {
         uint256 swapAmount = 1000e6;
         deal(USDC, address(vault), swapAmount);
 
@@ -858,18 +826,6 @@ contract DiracHoneyPotV1Test is Test {
         vm.startPrank(operator);
 
         uint256 minIbgtOut = 1000 ether; // Very high minimum (would fail in real swap)
-
-        IKXRouter.SwapData memory swapData = IKXRouter.SwapData({
-            router: KODIAK_ROUTER,
-            data: ""
-        });
-
-        IKXRouter.FeeData memory feeData = IKXRouter.FeeData({
-            feeQuote: 0,
-            surplusFeeBps: 0,
-            refCode: 0,
-            referrerFeeBps: 0
-        });
 
         // In a real swap, this would revert due to slippage
         // For our mock, we just verify the parameters are set correctly
@@ -888,8 +844,8 @@ contract DiracHoneyPotV1Test is Test {
         deal(USDC, address(vault), initialUsdc);
         deal(iBGT, address(vault), initialIbgt);
 
-        (uint256 ibgtBal, uint256 usdcBal, uint256 assetBal) = vault
-            .getContractBalances();
+        uint256 ibgtBal = IERC20(iBGT).balanceOf(address(vault));
+        uint256 usdcBal = IERC20(USDC).balanceOf(address(vault));
 
         assertEq(ibgtBal, initialIbgt);
         assertEq(usdcBal, initialUsdc);

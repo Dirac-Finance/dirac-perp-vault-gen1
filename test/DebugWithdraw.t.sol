@@ -16,26 +16,26 @@ contract DebugWithdraw is Test {
 
     function test_debugWithdraw() public {
         // Check balances
-        (int256 mainCol, int256 mainBorrow) = vault.getMainAccountBalanceFromDolomite();
-        console.log("Main collateral:", uint256(mainCol));
+        (uint256 mainCol, uint256 mainBorrow) = vault.getPosition(true);
+        console.log("Main collateral:", mainCol);
         console.log("Main borrow:", mainBorrow);
 
-        (int256 debtCol, int256 debtBorrow) = vault.getDebtAccountBalanceFromDolomite();
-        console.log("Debt collateral:", uint256(debtCol));
+        (uint256 debtCol, uint256 debtBorrow) = vault.getPosition(false);
+        console.log("Debt collateral:", debtCol);
         console.log("Debt borrow:", debtBorrow);
 
-        (uint256 totalCol, uint256 totalBor) = vault.getDolomitePosition();
+        (uint256 totalCol, uint256 totalBor) = vault.getPosition(true);
         console.log("totalCollateralDeposited:", totalCol);
         console.log("totalAssetBorrowed:", totalBor);
 
         // Try withdraw as deployer
         vm.prank(deployer);
-        vault.withdrawCollateralFromDolomite(uint256(mainCol));
+        vault.withdrawCollateral(uint256(mainCol));
     }
 
     function test_withdrawSmall() public {
         // Try with 1 wei
         vm.prank(deployer);
-        vault.withdrawCollateralFromDolomite(1);
+        vault.withdrawCollateral(1);
     }
 }
