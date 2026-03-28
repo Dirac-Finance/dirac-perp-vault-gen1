@@ -1,0 +1,8 @@
+component,address,chain
+DiracHoneyPotV1 (Implementation),0x0eb0adf6d8da0cbf982182f634aa87e07a004ce3,42161
+DiracVaultFactory,0x27fc0392b3914b897927dd8e61007ab4d03b0126,42161
+Vault (Proxy),0x2585dd5a8fc0f868a2a1458b3520fe7b66e244a9,80094
+Implementation (DiracHoneyPotV1),0xd6ccd39e50c5f84178102f245b25eb987fa0a38d,80094
+DiracUp,0x588a81bc3fd7d2af47bbab67a70903aed3de869e,80094
+DolomiteLib,0xa5c02EA60107f3388984C1A62a4be4c0942A6B14,80094
+SwapLib,0xBDfa234cD3e53E0c1e898D5C26de3a5f5e559e49,80094
