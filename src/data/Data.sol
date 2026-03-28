@@ -22,6 +22,16 @@ library Data {
         WITHDRAW_COLLATERAL
     }
 
+    enum LendingProtocol {
+        DOLOMITE,
+        MORPHO
+    }
+
+    enum DolomiteSwapRouter {
+        OOGA_BOOGA,
+        ODOS
+    }
+
     struct Position {
         OperationType operationType;
         uint256 timestamp;
@@ -57,5 +67,20 @@ library Data {
         uint256 isolationMarketId;       // 0 if non-isolate
         // Orderly (optional)
         address orderlyVault;            // address(0) if not used
+        // Lending protocol selection
+        LendingProtocol lendingProtocol; // DOLOMITE or MORPHO
+        // Morpho Blue (only used when lendingProtocol == MORPHO)
+        address morpho;
+        address morphoOracle;
+        address morphoIrm;
+        uint256 morphoLltv;
+        // Dolomite swap router selection (only used when lendingProtocol == DOLOMITE)
+        DolomiteSwapRouter dolomiteSwapRouter;
+        // Fees & Risk Parameters
+        uint256 performanceFeeBps;        // ex: 100 = 1%
+        uint256 managementFeeBps;         // ex: 100 = 1%
+        address feeRecipient;
+        uint256 rebalancingThresholdBps;  // ex: 4200 = 42%
+        int256  fundingFilterBps;         // ex: -25 = -2.5 bps
     }
 }

@@ -7,6 +7,7 @@ import {VaultTypes} from "./IOrderly.sol";
 import {IKXRouter} from "./IKXRouter.sol";
 import {Data} from "../data/Data.sol";
 import {IDolomiteMargin, IDepositWithdrawalRouter, IBorrowPositionRouter, IGenericTraderRouter} from "./IDolomite.sol";
+import {IMorpho} from "./IMorpho.sol";
 
 interface IDiracHoneyPotV1 is IERC4626 {
 
@@ -29,10 +30,10 @@ interface IDiracHoneyPotV1 is IERC4626 {
     // Swap Functions
     // ============================================
 
-    function swapKodiak(
-        address tokenIn, bool wrapIn, uint256 amountIn,
-        address tokenOut, bool unwrapOut, uint256 minAmountOut,
-        IKXRouter.SwapData calldata swapDatas, IKXRouter.FeeData calldata feeDatas
+    function swap(
+        address tokenIn, uint256 amountIn,
+        address tokenOut, uint256 minAmountOut,
+        address router, bytes calldata data
     ) external;
 
     // ============================================
@@ -43,14 +44,24 @@ interface IDiracHoneyPotV1 is IERC4626 {
     function depositToOrderly(VaultTypes.VaultDepositFE calldata data, uint256 fee) external;
 
     // ============================================
-    // Dolomite Functions (Isolate Mode)
+    // Unified Lending Functions
     // ============================================
 
-    function supplyCollateralToDolomite(uint256 _amount) external;
-    function borrowAssetFromDolomite(uint256 _borrowAmount) external;
-    function repayDebtToDolomite(uint256 _amount) external;
-    function repayDebtWithCollateral(uint256 minAmountOut, uint256 expectedAmountOut, bytes calldata pathDefinition) external;
-    function withdrawCollateralFromDolomite(uint256 _amount) external;
+    function supplyCollateral(uint256 _amount) external;
+    function borrow(uint256 _borrowAmount) external;
+    function repayDebt(uint256 _amount) external;
+    function withdrawCollateral(uint256 _amount) external;
+
+    // ============================================
+    // Repay Debt With Collateral (Unified)
+    // ============================================
+
+    function repayDebtWithCollateral(uint256 minAmountOut, bytes calldata data) external;
+
+    // ============================================
+    // Dolomite-Only Functions
+    // ============================================
+
     function claimRewardsFromDolomite() external;
 
     // ============================================
@@ -59,10 +70,9 @@ interface IDiracHoneyPotV1 is IERC4626 {
 
     function setInterestBufferBps(uint256 _bps) external;
     function setTotalAssetsInOrderly(uint256 _amount) external;
-    function setDolomiteIsolationProxy(address _proxy) external;
-    function setUnwrapperTrader(address _trader) external;
-    function setOogaAdapter(address _adapter) external;
-    function setOogaExecutor(address _executor) external;
+    function setDolomiteAddresses(address _unwrapperTrader, address _oogaAdapter, address _oogaExecutor, address _odosTrader, address _isolationProxy) external;
+    function setMorphoParams(address _morpho, address _oracle, address _irm, uint256 _lltv) external;
+    function setDolomiteSwapRouter(Data.DolomiteSwapRouter _router) external;
     function withdrawETH(address payable _to, uint256 _amount) external;
     function setAllowedTrader(address _trader, bool _allowed) external;
     function setRewardToken(address _token) external;
@@ -86,14 +96,11 @@ interface IDiracHoneyPotV1 is IERC4626 {
     function emergencyUnpause() external;
 
     // ============================================
-    // View Functions - Dolomite Positions
+    // View Functions - Positions
     // ============================================
 
-    function getDebtAccountBalanceFromDolomite() external view returns (int256 collateralBalance, int256 borrowBalance);
-    function getMainAccountBalanceFromDolomite() external view returns (int256 collateralBalance, int256 borrowBalance);
-    function getDolomitePosition() external view returns (uint256 collateral, uint256 borrowed);
-    function getContractBalances() external view returns (uint256, uint256, uint256);
-    function getCyclePositions(uint256 _cycleId) external view returns (Data.Position[] memory positions);
+function getPosition(bool main) external view returns (uint256 collateral, uint256 borrowed);
+function getCyclePositions(uint256 _cycleId) external view returns (Data.Position[] memory positions);
     function getCyclePositionCount(uint256 _cycleId) external view returns (uint256 count);
     function getLeverageRatio() external view returns (uint256);
 
@@ -101,6 +108,7 @@ interface IDiracHoneyPotV1 is IERC4626 {
     // View Functions - State Variables
     // ============================================
 
+    function lendingProtocol() external view returns (Data.LendingProtocol);
     function totalReceived() external view returns (uint256);
     function collateralAsset() external view returns (IERC20);
     function borrowAsset() external view returns (IERC20);
@@ -132,6 +140,11 @@ interface IDiracHoneyPotV1 is IERC4626 {
     function pricingMarketId() external view returns (uint256);
     function isIsolationMode() external view returns (bool);
     function isolationMarketId() external view returns (uint256);
+    function morpho() external view returns (IMorpho);
+    function morphoOracle() external view returns (address);
+    function morphoIrm() external view returns (address);
+    function morphoLltv() external view returns (uint256);
+    function dolomiteSwapRouter() external view returns (Data.DolomiteSwapRouter);
 
     // ============================================
     // Constants

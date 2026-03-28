@@ -36,6 +36,33 @@ library DolomiteOpsLib {
         bool isBorrowPositionOpen;
     }
 
+    /// @notice Supply collateral to Dolomite (isolation or non-isolation mode)
+    function supplyCollateralDolomite(
+        DolomiteContext memory ctx,
+        IERC20 _collateralAsset,
+        uint256 _amount,
+        bool _isIsolationMode
+    ) public {
+        _collateralAsset.safeIncreaseAllowance(address(ctx.depositWithdrawalRouter), _amount);
+        if (_isIsolationMode) {
+            ctx.depositWithdrawalRouter.depositWei(
+                ctx.isolationMarketId,
+                ctx.mainAccount,
+                ctx.isolationMarketId,
+                _amount,
+                IDepositWithdrawalRouter.EventFlag.None
+            );
+        } else {
+            ctx.depositWithdrawalRouter.depositWei(
+                0,
+                ctx.mainAccount,
+                ctx.collateralMarketId,
+                _amount,
+                IDepositWithdrawalRouter.EventFlag.None
+            );
+        }
+    }
+
     /// @notice Opens or extends a borrow position in isolation mode
     /// @return Always true (borrow position is open after this call)
     function borrowIsolate(

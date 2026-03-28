@@ -17,6 +17,8 @@ import {
 } from "../interfaces/IDolomite.sol";
 import {IKXRouter} from "../interfaces/IKXRouter.sol";
 import {DiracConstants} from "../libraries/DiracConstants.sol";
+import {IMorpho, MarketParams} from "../interfaces/IMorpho.sol";
+import {MorphoOpsLib} from "../libraries/MorphoOpsLib.sol";
 
 contract Controller is
     Initializable,
@@ -65,8 +67,23 @@ contract Controller is
     /// @notice Accumulated Orderly losses (deposited - withdrawn)
     uint256 public accumulatedOrderlyPerte;
 
+    // ============ Morpho State Variables ============
+    /// @notice Which lending protocol this vault uses (default 0 = DOLOMITE)
+    Data.LendingProtocol public lendingProtocol;
+    /// @notice Morpho Blue core contract
+    IMorpho public morpho;
+    /// @notice Morpho oracle address for the market
+    address public morphoOracle;
+    /// @notice Morpho interest rate model address
+    address public morphoIrm;
+    /// @notice Morpho loan-to-value threshold
+    uint256 public morphoLltv;
+
+    /// @notice Which Dolomite swap router to use (OogaBooga or Odos)
+    Data.DolomiteSwapRouter public dolomiteSwapRouter;
+
     /// @dev Reserved storage gap for future Controller upgrades
-    uint256[47] private __gap;
+    uint256[41] private __gap;
 
     // ============ Dolomite Constants ============
     /// @notice Main vault account
@@ -109,38 +126,77 @@ contract Controller is
     function __Controller_init(
         Data.VaultConfig calldata config
     ) internal onlyInitializing {
+        if (config.lendingProtocol == Data.LendingProtocol.DOLOMITE) {
+            if (config.dolomiteMargin == address(0)) {
+                revert Events.ZeroAddress();
+            }
+        } else {
+            if (config.morpho == address(0)) {
+                revert Events.ZeroAddress();
+            }
+        }
+
+        __Controller_initBase(
+            config.assetDeposit,
+            config.collateralAsset,
+            config.borrowAsset,
+            config.orderlyVault
+        );
+
+        lendingProtocol = config.lendingProtocol;
+
+        if (config.lendingProtocol == Data.LendingProtocol.DOLOMITE) {
+            // Dolomite protocol addresses
+            dolomiteMargin = IDolomiteMargin(config.dolomiteMargin);
+            depositWithdrawalRouter = IDepositWithdrawalRouter(config.depositWithdrawalRouter);
+            borrowPositionRouter = IBorrowPositionRouter(config.borrowPositionRouter);
+            genericTraderRouter = IGenericTraderRouter(config.genericTraderRouter);
+            kxRouter = IKXRouter(config.kxRouter);
+
+            // Market IDs
+            collateralMarketId = config.collateralMarketId;
+            borrowMarketId = config.borrowMarketId;
+            pricingMarketId = config.pricingMarketId;
+
+            // Mode
+            isIsolationMode = config.isIsolationMode;
+            isolationMarketId = config.isolationMarketId;
+
+            // Swap router
+            dolomiteSwapRouter = config.dolomiteSwapRouter;
+        } else {
+            // Morpho Blue
+            morpho = IMorpho(config.morpho);
+            morphoOracle = config.morphoOracle;
+            morphoIrm = config.morphoIrm;
+            morphoLltv = config.morphoLltv;
+        }
+
+    }
+
+    /// @notice Base init shared by all vault types (Dolomite, Morpho, etc.)
+    function __Controller_initBase(
+        address _assetDeposit,
+        address _collateralAsset,
+        address _borrowAsset,
+        address _orderlyVault
+    ) internal onlyInitializing {
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
         _grantRole(OPERATOR_ROLE, msg.sender);
         __AccessControl_init();
         __Pausable_init();
         __ReentrancyGuard_init();
 
-        if (config.assetDeposit == address(0) || config.dolomiteMargin == address(0)) {
-            revert("Zero address provided");
+        if (_assetDeposit == address(0)) {
+            revert Events.ZeroAddress();
         }
 
         totalTVL = 0;
-        ivault = config.orderlyVault;
-        assetDeposit = IERC20(config.assetDeposit);
-        collateralAsset = IERC20(config.collateralAsset);
-        borrowAsset = IERC20(config.borrowAsset);
+        ivault = _orderlyVault;
+        assetDeposit = IERC20(_assetDeposit);
+        collateralAsset = IERC20(_collateralAsset);
+        borrowAsset = IERC20(_borrowAsset);
         interestBufferBps = 500; // 5% default
-
-        // Dolomite protocol addresses
-        dolomiteMargin = IDolomiteMargin(config.dolomiteMargin);
-        depositWithdrawalRouter = IDepositWithdrawalRouter(config.depositWithdrawalRouter);
-        borrowPositionRouter = IBorrowPositionRouter(config.borrowPositionRouter);
-        genericTraderRouter = IGenericTraderRouter(config.genericTraderRouter);
-        kxRouter = IKXRouter(config.kxRouter);
-
-        // Market IDs
-        collateralMarketId = config.collateralMarketId;
-        borrowMarketId = config.borrowMarketId;
-        pricingMarketId = config.pricingMarketId;
-
-        // Mode
-        isIsolationMode = config.isIsolationMode;
-        isolationMarketId = config.isolationMarketId;
     }
 
     function emergencyPause() external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -172,22 +228,41 @@ contract Controller is
         emit Events.OrderlyAssetsUpdated(oldAmount, _amount);
     }
 
+    function setDolomiteSwapRouter(Data.DolomiteSwapRouter _router) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        dolomiteSwapRouter = _router;
+    }
+
     /**
      * @notice Modifier to restrict function execution to the admin role.
      * @param status The required trade cycle status for the operation.
      */
     modifier onlyTradeCycle(Data.TradeCycleStatus status) {
-        if (_tradeCycles[currentTradeCycleId].status != status) {
-            revert Events.OperationFailed();
-        }
+        _checkTradeCycle(status);
         _;
     }
 
-    /**
-     * @notice Modifier to restrict function execution when the trade cycle is closed.
-     * @dev Ensures that the trade cycle is either in INIT or CLOSED status.
-     */
     modifier whenTradeClosed() {
+        _checkTradeClosed();
+        _;
+    }
+
+    modifier onlyDolomite() {
+        _checkDolomite();
+        _;
+    }
+
+    modifier onlyMorpho() {
+        _checkMorpho();
+        _;
+    }
+
+    function _checkTradeCycle(Data.TradeCycleStatus status) internal view {
+        if (_tradeCycles[currentTradeCycleId].status != status) {
+            revert Events.OperationFailed();
+        }
+    }
+
+    function _checkTradeClosed() internal view {
         Data.TradeCycleStatus status = _tradeCycles[currentTradeCycleId].status;
         if (
             status != Data.TradeCycleStatus.INIT &&
@@ -195,7 +270,14 @@ contract Controller is
         ) {
             revert Events.OperationFailed();
         }
-        _;
+    }
+
+    function _checkDolomite() internal view {
+        if (lendingProtocol != Data.LendingProtocol.DOLOMITE) revert Events.WrongLendingProtocol();
+    }
+
+    function _checkMorpho() internal view {
+        if (lendingProtocol != Data.LendingProtocol.MORPHO) revert Events.WrongLendingProtocol();
     }
 
     /**
@@ -306,6 +388,11 @@ contract Controller is
 
     // ============ Internal Helpers ============
 
+    function _isTradeClosed() internal view returns (bool) {
+        Data.TradeCycleStatus status = _tradeCycles[currentTradeCycleId].status;
+        return status == Data.TradeCycleStatus.INIT || status == Data.TradeCycleStatus.CLOSED;
+    }
+
     function _recordPosition(Data.OperationType _type, uint256 _amount) internal {
         _tradeCycles[currentTradeCycleId].positions.push(Data.Position({
             operationType: _type,
@@ -313,5 +400,25 @@ contract Controller is
             amount: _amount
         }));
         emit Events.PositionRecorded(currentTradeCycleId, uint8(_type), _amount);
+    }
+
+    function _buildMarketParams() internal view returns (MarketParams memory) {
+        return MarketParams({
+            loanToken: address(borrowAsset),
+            collateralToken: address(collateralAsset),
+            oracle: morphoOracle,
+            irm: morphoIrm,
+            lltv: morphoLltv
+        });
+    }
+
+    function _buildMorphoContext() internal view returns (MorphoOpsLib.MorphoContext memory) {
+        return MorphoOpsLib.MorphoContext({
+            morpho: morpho,
+            collateralAsset: collateralAsset,
+            borrowAsset: borrowAsset,
+            marketParams: _buildMarketParams(),
+            interestBufferBps: interestBufferBps
+        });
     }
 }

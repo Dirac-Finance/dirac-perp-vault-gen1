@@ -17,7 +17,6 @@ import {
     IOogaBoogaRouter
 } from "../interfaces/IDolomite.sol";
 import {Data} from "../data/Data.sol";
-import {IKXRouter} from "../interfaces/IKXRouter.sol";
 import {Events} from "../events/Events.sol";
 import {DolomiteLib} from "../libraries/DolomiteLib.sol";
 import {DolomiteOpsLib} from "../libraries/DolomiteOpsLib.sol";
@@ -44,7 +43,9 @@ contract DiracUp is Controller, ERC4626Upgradeable {
         __ERC4626_init(IERC20(config.assetDeposit));
         __Controller_init(config);
 
-        _setOperators();
+        if (config.lendingProtocol == Data.LendingProtocol.DOLOMITE) {
+            _setOperators();
+        }
     }
 
     ////////////////////////////////////////////////////////////////////////////
@@ -190,30 +191,18 @@ contract DiracUp is Controller, ERC4626Upgradeable {
     //////////////////////////// SWAP FUNCTIONS ////////////////////////////////
     ////////////////////////////////////////////////////////////////////////////
 
-    function swapKodiak(
+    function swap(
         address tokenIn,
-        bool wrapIn,
         uint256 amountIn,
         address tokenOut,
-        bool unwrapOut,
         uint256 minAmountOut,
-        IKXRouter.SwapData calldata swapDatas,
-        IKXRouter.FeeData calldata feeDatas
+        address router,
+        bytes calldata data
     ) external nonReentrant onlyRole(OPERATOR_ROLE) {
         if (!_isAllowedSwapToken(tokenIn) || !_isAllowedSwapToken(tokenOut)) {
             revert Events.SwapTokenNotAllowed();
         }
-        SwapLib.executeSwap(
-            kxRouter,
-            tokenIn,
-            wrapIn,
-            amountIn,
-            tokenOut,
-            unwrapOut,
-            minAmountOut,
-            swapDatas,
-            feeDatas
-        );
+        SwapLib.executeSwap(tokenIn, amountIn, tokenOut, minAmountOut, router, data);
         _recordPosition(Data.OperationType.SWAP, amountIn);
     }
 
@@ -257,7 +246,7 @@ contract DiracUp is Controller, ERC4626Upgradeable {
         DolomiteOpsLib.setOperators(_buildDolomiteContext(), genericTraderRouter, isIsolationMode);
     }
 
-    function supplyCollateralToDolomite(
+    function supplyCollateral(
         uint256 _amount
     )
         external
@@ -297,7 +286,7 @@ contract DiracUp is Controller, ERC4626Upgradeable {
         _recordPosition(Data.OperationType.SUPPLY_COLLATERAL, _amount);
     }
 
-    function borrowAssetFromDolomite(
+    function borrow(
         uint256 _borrowAmount
     )
         external
@@ -320,7 +309,7 @@ contract DiracUp is Controller, ERC4626Upgradeable {
         _recordPosition(Data.OperationType.BORROW_ASSET, _borrowAmount);
     }
 
-    function repayDebtToDolomite(
+    function repayDebt(
         uint256 _amount
     )
         external
@@ -413,7 +402,7 @@ contract DiracUp is Controller, ERC4626Upgradeable {
         _finishRepayDebtWithCollateral(zapAmount);
     }
 
-    function withdrawCollateralFromDolomite(
+    function withdrawCollateral(
         uint256 _amount
     )
         external
@@ -488,7 +477,7 @@ contract DiracUp is Controller, ERC4626Upgradeable {
     ////////////////////////////////////////////////////////////////////////////
 
     function getDebtAccountBalanceFromDolomite()
-        public
+        internal
         view
         returns (int256 collateralBalance, int256 borrowBalance)
     {
@@ -502,7 +491,7 @@ contract DiracUp is Controller, ERC4626Upgradeable {
     }
 
     function getMainAccountBalanceFromDolomite()
-        public
+        internal
         view
         returns (int256 collateralBalance, int256 borrowBalance)
     {
@@ -524,7 +513,7 @@ contract DiracUp is Controller, ERC4626Upgradeable {
         }
     }
 
-    function getDolomitePosition()
+    function getPosition(bool /* main */)
         external
         view
         returns (uint256 collateral, uint256 borrowed)
@@ -617,11 +606,6 @@ contract DiracUp is Controller, ERC4626Upgradeable {
         totalCollateralDeposited = 0;
         emit Events.DebtRepaidWithCollateralAsset(borrowAsset.balanceOf(address(this)));
         _recordPosition(Data.OperationType.REPAY_DEBT_WITH_COLLATERAL, zapAmount);
-    }
-
-    function _isTradeClosed() internal view returns (bool) {
-        Data.TradeCycleStatus status = _tradeCycles[currentTradeCycleId].status;
-        return status == Data.TradeCycleStatus.INIT || status == Data.TradeCycleStatus.CLOSED;
     }
 
     function _isAllowedSwapToken(address token) internal view returns (bool) {
