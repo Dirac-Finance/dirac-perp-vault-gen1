@@ -75,7 +75,7 @@ contract DeployDirac is Script{
     }
 
     function run() public {
-        repayDebtWithCollateral(_getVaultAddress());
+        deploy();
     }
 
 
