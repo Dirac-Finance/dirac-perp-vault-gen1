@@ -75,41 +75,7 @@ contract DeployDirac is Script{
     }
 
     function run() public {
-        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
-        vm.startBroadcast(deployerPrivateKey);
-
-        // 1. Deploy implementation
-        DiracHoneyPotV1 implementation = new DiracHoneyPotV1();
-        console.log("Implementation:");
-        console.logAddress(address(implementation));
-
-        // 2. Deploy FeeAdmin
-        FeeAdmin feeAdmin = new FeeAdmin(vm.addr(deployerPrivateKey));
-        console.log("FeeAdmin:");
-        console.logAddress(address(feeAdmin));
-
-        // 3. Deploy Factory
-        DiracVaultFactory factory = new DiracVaultFactory(address(implementation));
-        console.log("Factory:");
-        console.logAddress(address(factory));
-
-        // 4. Create Vault
-        Data.VaultConfig memory config = _loadChainConfig();
-        address vault = factory.createVault(config);
-        console.log("Vault:");
-        console.logAddress(vault);
-
-        // 5. Set fee config
-        feeAdmin.setFeeConfig(vault, FeeAdmin.FeeConfig({
-            performanceFeeBps: config.performanceFeeBps,
-            managementFeeBps: config.managementFeeBps,
-            feeRecipient: config.feeRecipient,
-            rebalancingThresholdBps: config.rebalancingThresholdBps,
-            fundingFilterBps: config.fundingFilterBps
-        }));
-        console.log("FeeConfig set for vault");
-
-        vm.stopBroadcast();
+        repayDebtWithCollateral(_getVaultAddress());
     }
 
 
