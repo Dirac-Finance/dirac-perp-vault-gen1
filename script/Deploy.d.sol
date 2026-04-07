@@ -75,7 +75,9 @@ contract DeployDirac is Script{
     }
 
     function run() public {
-        deploy();
+        address vault = 0x93aC38F6585eac2813906Ff9676e90Ea16aEb529;
+        initialisation(vault);
+        //delegateNewSigner();
     }
 
 
@@ -390,6 +392,23 @@ contract DeployDirac is Script{
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         vm.startBroadcast(deployerPrivateKey);
         getVault(vault).delegateSigner(data);
+        vm.stopBroadcast();
+    }
+
+    function delegateNewSigner() public {
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+
+        address vault = 0x93aC38F6585eac2813906Ff9676e90Ea16aEb529;
+        VaultTypes.VaultDelegate memory data = VaultTypes.VaultDelegate({
+            brokerHash: keccak256("honeypot"),
+            delegateSigner: 0x389EFAC55622958cD6Fb5a38D3272dA05Ec55492
+        });
+
+        getVault(vault).delegateSigner(data);
+        console.log("Delegate signer set:");
+        console.logAddress(data.delegateSigner);
+
         vm.stopBroadcast();
     }
 
