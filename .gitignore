@@ -12,6 +12,7 @@ docs/
 
 # Dotenv file
 .env
+.env.*
 commands.txt
 contractInfos.txt
 infos.txt
