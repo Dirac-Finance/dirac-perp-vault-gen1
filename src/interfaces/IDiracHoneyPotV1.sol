@@ -41,7 +41,7 @@ interface IDiracHoneyPotV1 is IERC4626 {
     // ============================================
 
     function delegateSigner(VaultTypes.VaultDelegate calldata data) external;
-    function depositToOrderly(VaultTypes.VaultDepositFE calldata data, uint256 fee) external;
+    function depositToOrderly(VaultTypes.VaultDepositFE calldata data) external payable;
 
     // ============================================
     // Unified Lending Functions

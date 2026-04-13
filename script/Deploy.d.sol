@@ -12,6 +12,7 @@ import { Options } from "openzeppelin-foundry-upgrades/Options.sol";
 import { TransparentUpgradeableProxy, ITransparentUpgradeableProxy } from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
 import { ProxyAdmin } from "@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol";
 import {DiracHoneyPotV1} from "../src/contracts/DiracHoneyPotV1.sol";
+import {DiracDeltaNeutral} from "../src/contracts/DiracDeltaNeutral.sol";
 import {DiracVaultFactory} from "../src/contracts/DiracVaultFactory.sol";
 import {FeeAdmin} from "../src/contracts/FeeAdmin.sol";
 import {DiracUp} from "../src/contracts/DiracUp.sol";
@@ -75,11 +76,28 @@ contract DeployDirac is Script{
     }
 
     function run() public {
-        address vault = 0x93aC38F6585eac2813906Ff9676e90Ea16aEb529;
-        initialisation(vault);
-        //delegateNewSigner();
-    }
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        address vaultAddress = _getVaultAddress();
+        DiracHoneyPotV1 vault = DiracHoneyPotV1(payable(vaultAddress));
 
+        uint256 amount = IERC20(vault.assetDeposit()).balanceOf(vaultAddress);
+        bytes32 accountId = 0xe4a7d7b0b0f32f07135fd813ec31287e61fb2c677ec0b074c6003d3a7ebd8325;
+        bytes32 brokerHash = keccak256("honeypot");
+        bytes32 tokenHash = keccak256("USDC");
+
+        VaultTypes.VaultDepositFE memory data = VaultTypes.VaultDepositFE({
+            accountId: accountId,
+            brokerHash: brokerHash,
+            tokenHash: tokenHash,
+            tokenAmount: uint128(amount)
+        });
+
+        vm.startBroadcast(deployerPrivateKey);
+        vault.depositToOrderly(data);
+        vm.stopBroadcast();
+
+        console.log("Deposited to Orderly:", amount);
+    }
 
     function upgradeImplAndDeployVault() public {
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
@@ -412,10 +430,10 @@ contract DeployDirac is Script{
         vm.stopBroadcast();
     }
 
-    function depositToOrderly(address  vault, VaultTypes.VaultDepositFE memory data, uint256  fee) public{
+    function depositToOrderly(address vault, VaultTypes.VaultDepositFE memory data) public{
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         vm.startBroadcast(deployerPrivateKey);
-            getVault(vault).depositToOrderly(data, fee);
+            getVault(vault).depositToOrderly(data);
         vm.stopBroadcast();
     }
 
@@ -1055,6 +1073,97 @@ contract DeployDirac is Script{
             console.logAddress(traders[i]);
             console.log("  Allowed:", allowed);
         }
+    }
+
+// ============= DiracDeltaNeutral Deployment =============
+
+    function _getDeltaNeutralFactoryAddress() internal view returns (address) {
+        return vm.envAddress(_envKey("DN_FACTORY_ADDR"));
+    }
+
+    /// @notice Deploy DiracDeltaNeutral implementation, factory, FeeAdmin, and create a vault
+    /// @dev Set HYPERLIQUID_BRIDGE env var + standard chain config. config.orderlyVault = Hyperliquid bridge
+    function deployDeltaNeutralFactoryAndVault() public {
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+
+        DiracDeltaNeutral implementation = new DiracDeltaNeutral();
+        console.log("DeltaNeutral Implementation:");
+        console.logAddress(address(implementation));
+
+        FeeAdmin feeAdmin = new FeeAdmin(vm.addr(deployerPrivateKey));
+        console.log("FeeAdmin:");
+        console.logAddress(address(feeAdmin));
+
+        DiracVaultFactory factory = new DiracVaultFactory(address(implementation));
+        console.log("Factory:");
+        console.logAddress(address(factory));
+
+        Data.VaultConfig memory config = _loadChainConfig();
+        address vault = factory.createVault(config);
+        console.log("DeltaNeutral Vault:");
+        console.logAddress(vault);
+
+        feeAdmin.setFeeConfig(vault, FeeAdmin.FeeConfig({
+            performanceFeeBps: config.performanceFeeBps,
+            managementFeeBps: config.managementFeeBps,
+            feeRecipient: config.feeRecipient,
+            rebalancingThresholdBps: config.rebalancingThresholdBps,
+            fundingFilterBps: config.fundingFilterBps
+        }));
+
+        vm.stopBroadcast();
+    }
+
+    /// @notice Deploy a DeltaNeutral vault using the existing factory
+    /// @dev Uses FACTORY_ADDR. config.orderlyVault = Hyperliquid bridge address
+    function deployDeltaNeutralVault() public {
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+
+        DiracVaultFactory factory = DiracVaultFactory(_getFactoryAddress());
+        FeeAdmin feeAdmin = FeeAdmin(_getFeeAdminAddress());
+        Data.VaultConfig memory config = _loadChainConfig();
+
+        // Update impl to DiracDeltaNeutral
+        DiracDeltaNeutral impl = new DiracDeltaNeutral();
+        factory.setImplementation(address(impl));
+        console.log("DeltaNeutral Implementation:");
+        console.logAddress(address(impl));
+
+        address vault = factory.createVault(config);
+        console.log("DeltaNeutral Vault:");
+        console.logAddress(vault);
+
+        feeAdmin.setFeeConfig(vault, FeeAdmin.FeeConfig({
+            performanceFeeBps: config.performanceFeeBps,
+            managementFeeBps: config.managementFeeBps,
+            feeRecipient: config.feeRecipient,
+            rebalancingThresholdBps: config.rebalancingThresholdBps,
+            fundingFilterBps: config.fundingFilterBps
+        }));
+
+        vm.stopBroadcast();
+    }
+
+    function getDeltaNeutralVault(address vault) internal pure returns (DiracDeltaNeutral) {
+        return DiracDeltaNeutral(payable(vault));
+    }
+
+    function depositToHyperliquid(address vault, uint64 amount, address destination) public {
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+        getDeltaNeutralVault(vault).depositToHyperliquid(amount, destination);
+        vm.stopBroadcast();
+        console.log("Deposited to Hyperliquid:", amount);
+    }
+
+    function withdrawFromHyperliquid(address vault, uint256 amountReceived) public {
+        uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        vm.startBroadcast(deployerPrivateKey);
+        getDeltaNeutralVault(vault).withdrawFromHyperliquid(amountReceived);
+        vm.stopBroadcast();
+        console.log("Withdrawn from Hyperliquid:", amountReceived);
     }
 
 }

@@ -364,7 +364,7 @@ contract DiracHoneyPotV1Test is Test {
             });
 
         // Mock orderly deposit (no actual transfer in mock)
-        // vault.depositToOrderly(depositData, 0);
+        // vault.depositToOrderly(depositData);
 
         console.log(
             "Step 6: Would deposit",
@@ -892,6 +892,10 @@ contract MockOrderlyVault {
 
     function delegateSigner(VaultTypes.VaultDelegate calldata data) external {
         emit DelegateSigner(data.brokerHash, data.delegateSigner);
+    }
+
+    function getDepositFee(address, VaultTypes.VaultDepositFE calldata) external pure returns (uint256) {
+        return 0;
     }
 
     function getBalance(

@@ -218,9 +218,9 @@ contract DiracUp is Controller, ERC4626Upgradeable {
     }
 
     function depositToOrderly(
-        VaultTypes.VaultDepositFE calldata data,
-        uint256 fee
-    ) external nonReentrant onlyRole(OPERATOR_ROLE) whenNotPaused {
+        VaultTypes.VaultDepositFE calldata data
+    ) external payable nonReentrant onlyRole(OPERATOR_ROLE) whenNotPaused {
+        uint256 fee = IVault(ivault).getDepositFee(address(this), data);
         totalAssetsInOrderly += data.tokenAmount;
         IERC20(assetDeposit).safeIncreaseAllowance(ivault, data.tokenAmount);
         IVault(ivault).deposit{value: fee}(data);
