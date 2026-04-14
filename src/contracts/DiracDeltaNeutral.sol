@@ -184,20 +184,23 @@ contract DiracDeltaNeutral is Controller, ERC4626Upgradeable {
     ////////////////////////////////////////////////////////////////////////////
 
     /**
-     * @notice Deposit USDC to Hyperliquid via the bridge
-     * @param _amount Amount of USDC to deposit
-     * @param _destination The Hyperliquid address to credit (typically address(this))
+     * @notice Transfer USDC to operator for Hyperliquid bridging
+     * @dev The HL bridge requires EIP-2612 permit signatures which smart contracts
+     *      cannot produce. The operator EOA receives the USDC, bridges it to HL via
+     *      permit, and trades on behalf of the vault. Funds are returned via
+     *      withdrawFromHyperliquid() after closing positions.
+     * @param _amount Amount of USDC to transfer (6 decimals)
+     * @param _destination The operator address that will bridge to Hyperliquid
      */
     function depositToHyperliquid(
         uint64 _amount,
         address _destination
     ) external nonReentrant onlyRole(OPERATOR_ROLE) whenNotPaused {
         if (_amount == 0) revert Events.ZeroAmount();
+        if (_destination == address(0)) revert Events.ZeroAddress();
         totalAssetsInHyperliquid += _amount;
-        IERC20(assetDeposit).safeIncreaseAllowance(hyperliquidBridge, _amount);
-        IHyperliquidBridge(hyperliquidBridge).sendUsd(_destination, _amount);
+        IERC20(assetDeposit).safeTransfer(_destination, _amount);
         _recordPosition(Data.OperationType.DEPOSIT_ORDERLY, _amount);
-        IERC20(assetDeposit).safeIncreaseAllowance(hyperliquidBridge, 0);
     }
 
     /**
