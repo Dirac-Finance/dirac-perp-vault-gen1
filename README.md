@@ -1,3 +1,5 @@
+> **Gen 1 · Perp Vault: historical.** First generation of the Dirac vault framework (Nov 2025 – Apr 2026): a leveraged ERC-4626 vault combining lending, DEX swaps and perpetual hedging (Orderly), first on Berachain, then Arbitrum. It was superseded by the Dirac Curator Framework (Gen 2, then Gen 3 on Morpho Vault V2). **Not maintained:** do not deploy it or deposit into it. More: [Dirac Finance on GitHub](https://github.com/Dirac-Finance).
+
 # Dirac Honeypot Perpetual Vault
 
 An ERC-4626 leveraged vault on **Berachain** that combines Dolomite lending, Kodiak DEX swaps, and Orderly perpetuals trading into a single managed strategy.

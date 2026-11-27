@@ -1,0 +1,3 @@
+# False positives reviewed 2026-11-27: an all-zero placeholder key and the phrase "swap tokens," in ADVISORS.md.
+9ab53ccd3f14433fa15e37c5016c937f343a3ebb:ADVISORS.md:generic-api-key:103
+7ef029ae6395593dd411de639cb847dbe079485d:script/DeployVault.s.sol:evm-private-key-assignment:26
